@@ -1,0 +1,52 @@
+import sys
+import os
+from pathlib import Path
+
+# Add the current directory to Python path
+current_dir = Path(__file__).resolve().parent
+sys.path.append(str(current_dir))
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from routers import (
+    pacientes,
+    sesiones,
+    ejercicio,
+    modulo,
+    paciente_ejercicio,
+    paciente_modulo,
+    modulo_ejercicio,
+    auth,
+    terapeuta
+)
+
+app = FastAPI(
+    title="JOY API",
+    description="API para gestionar pacientes y sesiones de psicoterapia",
+    version="1.0.0"
+)
+
+# Configure CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:8080", "http://localhost:8081", "http://127.0.0.1:8080"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+    allow_headers=["*"],
+    expose_headers=["*"],
+    max_age=3600,
+)
+
+# Include routers
+app.include_router(auth.router)
+app.include_router(terapeuta.router)
+app.include_router(pacientes.router)
+app.include_router(sesiones.router)
+app.include_router(ejercicio.router)
+app.include_router(modulo.router)
+app.include_router(paciente_ejercicio.router)
+app.include_router(paciente_modulo.router)
+app.include_router(modulo_ejercicio.router)
+
+@app.get("/")
+async def root():
+    return {"message": "Welcome to the JOY API"} 
