@@ -19,7 +19,7 @@ class PacienteBase(BaseModel):
     ha_hecho_psicodelicos: Optional[bool] = None
     ha_hecho_constelaciones: Optional[bool] = None
     propuesta_terapia: str
-    tipo_servicio: str
+    tipo_servicio: Optional[str] = None  # Made optional - will be derived from sessions
     terapeuta_id: Optional[str] = None # Added: Link to User ID of the therapist
 
 class PacienteCreate(PacienteBase):
@@ -38,6 +38,7 @@ class SesionBase(BaseModel):
     fecha: str
     numero_sesion: int
     video_url: Optional[str] = None
+    transcripcion: Optional[str] = None
     
     # Psicoterapia specific fields
     notas: Optional[str] = None
@@ -82,6 +83,7 @@ class EjercicioBase(BaseModel):
     descripcion: Optional[str] = None
     categoria: Optional[str] = None
     archivo_url: Optional[str] = None
+    terapeuta_id: Optional[str] = None  # Added: Link to User ID of the therapist
 
 class EjercicioCreate(EjercicioBase):
     pass
@@ -96,6 +98,7 @@ class Ejercicio(EjercicioBase):
 class ModuloBase(BaseModel):
     titulo: str
     descripcion: Optional[str] = None
+    terapeuta_id: Optional[str] = None  # Added: Link to User ID of the therapist
 
 class ModuloCreate(ModuloBase):
     pass
@@ -204,4 +207,63 @@ class TerapeutaProfile(TerapeutaProfileBase):
     updated_at: datetime
 
     class Config:
-        from_attributes = True 
+        from_attributes = True
+
+# Transcription models
+class TranscriptionRequest(BaseModel):
+    video_url: str
+
+class TranscriptionResponse(BaseModel):
+    transcript: str
+    video_url: str
+    status: str
+    processing_time: Optional[float] = None
+
+# Video upload models
+class VideoUploadResponse(BaseModel):
+    video_url: str
+    file_id: str
+    transcript: Optional[str] = None
+    status: str
+    processing_time: Optional[float] = None
+
+class FileTranscriptionRequest(BaseModel):
+    pass  # File will be in the request as multipart/form-data
+
+class TranscribeWithDriveUrlResponse(BaseModel):
+    transcript: str
+    video_url: str  # The Google Drive URL passed from frontend
+    status: str
+    processing_time: Optional[float] = None
+
+# Enhanced models for diarization support
+class WordDetail(BaseModel):
+    text: str
+    type: str  # "word" or "punctuation"
+    logprob: Optional[float] = None
+    start: float  # Start time in seconds
+    end: float    # End time in seconds
+    speaker_id: Optional[str] = None
+
+class ElevenLabsResponse(BaseModel):
+    language_code: str
+    language_probability: float
+    text: str
+    words: List[WordDetail]
+
+class ScriptSegment(BaseModel):
+    speaker_id: str
+    speaker_label: str  # "Speaker 1", "Speaker 2", etc.
+    start_time: str     # Formatted time like "00:05"
+    end_time: str       # Formatted time like "00:10" 
+    text: str
+
+class EnhancedTranscriptionResponse(BaseModel):
+    transcript: str              # Plain text transcript
+    script_text: str             # Formatted script text with speakers for database storage
+    script_segments: List[ScriptSegment]  # Script format with speakers
+    video_url: str
+    status: str
+    processing_time: Optional[float] = None
+    language_code: Optional[str] = None
+    language_probability: Optional[float] = None 

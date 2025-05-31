@@ -25,10 +25,19 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Configure CORS
+# Configure CORS - Updated for ngrok
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:8080", "http://localhost:8081", "http://127.0.0.1:8080"],
+    allow_origins=[
+        "http://localhost:8080", 
+        "http://localhost:8081", 
+        "http://127.0.0.1:8080",
+        "http://localhost:5173",  # Vite default
+        "https://be2c-186-30-82-197.ngrok-free.app",  # ✅ Add your specific frontend URL
+        "https://*.ngrok-free.app",  # ngrok domains
+        "https://*.ngrok.app",       # ngrok domains
+        "https://*.ngrok.io",        # ngrok legacy domains
+    ],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["*"],
@@ -49,4 +58,4 @@ app.include_router(modulo_ejercicio.router)
 
 @app.get("/")
 async def root():
-    return {"message": "Welcome to the JOY API"} 
+    return {"message": "Welcome to the JOY API"}

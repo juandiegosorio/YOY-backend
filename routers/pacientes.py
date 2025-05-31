@@ -10,6 +10,35 @@ router = APIRouter(
     tags=["pacientes"]
 )
 
+def derive_service_types_from_sessions(supabase: Client, paciente_id: int) -> str:
+    """Derive service types based on patient's session history"""
+    try:
+        # Get all sessions for this patient
+        sessions_response = supabase.table("sesion").select("tipo_sesion").eq("paciente_id", paciente_id).execute()
+        
+        if not sessions_response.data:
+            return None  # No sessions, no service type
+        
+        # Extract unique session types
+        session_types = set(session['tipo_sesion'] for session in sessions_response.data)
+        
+        # Determine service type based on session types
+        has_psicoterapia = 'psicoterapia' in session_types
+        has_psicodelica = 'psicodelica' in session_types
+        
+        if has_psicoterapia and has_psicodelica:
+            return 'ambos'
+        elif has_psicoterapia:
+            return 'psicoterapia'
+        elif has_psicodelica:
+            return 'psicodelicos'
+        else:
+            return None
+            
+    except Exception as e:
+        print(f"Error deriving service types for patient {paciente_id}: {e}")
+        return None
+
 @router.post("/", response_model=Paciente)
 async def create_paciente(paciente: PacienteCreate, supabase: Client = Depends(get_supabase_client), current_user: dict = Depends(get_current_user)):
     if current_user.get('role') != "terapeuta":
@@ -30,6 +59,8 @@ async def create_paciente(paciente: PacienteCreate, supabase: Client = Depends(g
         patient_data_to_insert = paciente.model_dump()
         # Remove terapeuta_id from patient_data_to_insert if present, as it's not a direct column anymore
         patient_data_to_insert.pop('terapeuta_id', None) 
+        # Remove tipo_servicio as it will be derived from sessions
+        patient_data_to_insert.pop('tipo_servicio', None)
         
         response = supabase.table("paciente").insert(patient_data_to_insert).execute()
         if not response.data or len(response.data) == 0:
@@ -46,6 +77,9 @@ async def create_paciente(paciente: PacienteCreate, supabase: Client = Depends(g
             supabase.table("paciente").delete().eq("id", created_patient['id']).execute()
             raise HTTPException(status_code=500, detail="Failed to link patient to therapist.")
             
+        # Set derived service type (will be None for new patients)
+        created_patient['tipo_servicio'] = derive_service_types_from_sessions(supabase, created_patient['id'])
+        
         return created_patient
     except Exception as e:
         print(f"Error creating patient: {e}")
@@ -85,7 +119,13 @@ async def read_pacientes(
 
         # Fetch patient details for the retrieved paciente_ids
         response = supabase.table("paciente").select("*").in_("id", paciente_ids).order("fecha_creacion", desc=True).range(skip, skip + limit - 1).execute()
-        return response.data
+        
+        # Add derived service types for each patient
+        patients = response.data
+        for patient in patients:
+            patient['tipo_servicio'] = derive_service_types_from_sessions(supabase, patient['id'])
+        
+        return patients
     except Exception as e:
         print(f"Error reading patients: {e}")
         raise HTTPException(status_code=500, detail=f"An error occurred while fetching patients: {str(e)}")
