@@ -20,7 +20,7 @@ router = APIRouter(
     tags=["sesiones"]
 )
 
-def transcribe_video_with_elevenlabs_full(file_path: str, api_key: str) -> ElevenLabsResponse:
+def transcribe_video_with_elevenlabs_full(file_path: str, api_key: str, num_speakers: int = 2) -> ElevenLabsResponse:
     """Transcribe video using ElevenLabs and return full response with diarization"""
     try:
         print(f"🔑 Initializing ElevenLabs client...")
@@ -28,11 +28,12 @@ def transcribe_video_with_elevenlabs_full(file_path: str, api_key: str) -> Eleve
         
         print(f"📂 Opening file: {file_path}")
         with open(file_path, 'rb') as audio_file:
-            print("🎤 Calling ElevenLabs speech-to-text API with diarization...")
+            print(f"🎤 Calling ElevenLabs speech-to-text API with diarization (num_speakers={num_speakers})...")
             transcript_obj = elevenlabs.speech_to_text.convert(
                 file=audio_file,
                 model_id="scribe_v1",
-                diarize=True
+                diarize=True,
+                num_speakers=num_speakers
             )
         
         # Convert the response to our models
@@ -151,10 +152,10 @@ def format_time(seconds: float) -> str:
     seconds = int(seconds % 60)
     return f"{minutes:02d}:{seconds:02d}"
 
-def transcribe_video_with_elevenlabs(file_path: str, api_key: str) -> str:
+def transcribe_video_with_elevenlabs(file_path: str, api_key: str, num_speakers: int = 2) -> str:
     """Legacy function for backward compatibility - returns just text"""
     try:
-        full_response = transcribe_video_with_elevenlabs_full(file_path, api_key)
+        full_response = transcribe_video_with_elevenlabs_full(file_path, api_key, num_speakers)
         return full_response.text
     except Exception as e:
         raise e
@@ -200,11 +201,13 @@ async def upload_and_transcribe_video(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     patient_name: Optional[str] = Form(None),
-    session_date: Optional[str] = Form(None)
+    session_date: Optional[str] = Form(None),
+    num_voces: int = Form(2, description="Number of speakers in the video for better transcription accuracy")
 ):
     """Upload video file, transcribe it with ElevenLabs, and upload to Google Drive"""
     temp_file_path = None
     try:
+        print(f"👥 Number of speakers specified: {num_voces}")
         settings = get_settings()
         
         if not settings.elevenlabs_api_key:
@@ -230,12 +233,12 @@ async def upload_and_transcribe_video(
         print(f"✅ File saved, size: {file_size} bytes")
         
         # Start transcription and upload simultaneously
-        print("🚀 Starting parallel transcription and upload...")
+        print(f"🚀 Starting parallel transcription (num_speakers={num_voces}) and upload...")
         start_time = time.time()
         
         # Create tasks for parallel execution
         transcription_task = asyncio.create_task(
-            asyncio.to_thread(transcribe_video_with_elevenlabs, temp_file_path, settings.elevenlabs_api_key)
+            asyncio.to_thread(transcribe_video_with_elevenlabs, temp_file_path, settings.elevenlabs_api_key, num_voces)
         )
         
         # Generate filename for Google Drive
@@ -295,11 +298,13 @@ async def upload_and_transcribe_video(
 @router.post("/transcribe-file", response_model=TranscriptionResponse)
 async def transcribe_uploaded_file(
     background_tasks: BackgroundTasks,
-    file: UploadFile = File(...)
+    file: UploadFile = File(...),
+    num_voces: int = Form(2, description="Number of speakers in the video for better transcription accuracy")
 ):
     """Transcribe an uploaded video file using ElevenLabs"""
     temp_file_path = None
     try:
+        print(f"👥 Number of speakers specified: {num_voces}")
         settings = get_settings()
         
         if not settings.elevenlabs_api_key:
@@ -325,9 +330,9 @@ async def transcribe_uploaded_file(
         print(f"✅ File saved, size: {file_size} bytes")
         
         # Transcribe with ElevenLabs
-        print("🎤 Starting transcription with ElevenLabs...")
+        print(f"🎤 Starting transcription with ElevenLabs (num_speakers={num_voces})...")
         start_time = time.time()
-        transcript = transcribe_video_with_elevenlabs(temp_file_path, settings.elevenlabs_api_key)
+        transcript = transcribe_video_with_elevenlabs(temp_file_path, settings.elevenlabs_api_key, num_voces)
         processing_time = time.time() - start_time
         print(f"✅ Transcription completed in {processing_time:.2f} seconds")
         
@@ -361,12 +366,14 @@ async def transcribe_file_with_drive_url(
     drive_url: str = Form(...),
     drive_file_id: str = Form(...),
     patient_name: Optional[str] = Form(None),
-    session_date: Optional[str] = Form(None)
+    session_date: Optional[str] = Form(None),
+    num_voces: int = Form(2, description="Number of speakers in the video for better transcription accuracy")
 ):
     """Transcribe an uploaded video file and return transcript with the provided Google Drive URL"""
     temp_file_path = None
     try:
         print(f"🔍 Starting transcription for file with Google Drive URL: {drive_url}")
+        print(f"👥 Number of speakers specified: {num_voces}")
         settings = get_settings()
         
         if not settings.elevenlabs_api_key:
@@ -395,9 +402,9 @@ async def transcribe_file_with_drive_url(
         print(f"🆔 Google Drive File ID: {drive_file_id}")
         
         # Transcribe with ElevenLabs
-        print("🎤 Starting transcription with ElevenLabs...")
+        print(f"🎤 Starting transcription with ElevenLabs (num_speakers={num_voces})...")
         start_time = time.time()
-        transcript = transcribe_video_with_elevenlabs(temp_file_path, settings.elevenlabs_api_key)
+        transcript = transcribe_video_with_elevenlabs(temp_file_path, settings.elevenlabs_api_key, num_voces)
         processing_time = time.time() - start_time
         print(f"✅ Transcription completed in {processing_time:.2f} seconds")
         
@@ -431,12 +438,14 @@ async def transcribe_file_with_drive_url_enhanced(
     drive_url: str = Form(...),
     drive_file_id: str = Form(...),
     patient_name: Optional[str] = Form(None),
-    session_date: Optional[str] = Form(None)
+    session_date: Optional[str] = Form(None),
+    num_voces: int = Form(2, description="Number of speakers in the video for better transcription accuracy")
 ):
     """Transcribe an uploaded video file and return enhanced transcript with diarization and script format"""
     temp_file_path = None
     try:
         print(f"🔍 Starting enhanced transcription for file with Google Drive URL: {drive_url}")
+        print(f"👥 Number of speakers specified: {num_voces}")
         settings = get_settings()
         
         if not settings.elevenlabs_api_key:
@@ -465,9 +474,9 @@ async def transcribe_file_with_drive_url_enhanced(
         print(f"🆔 Google Drive File ID: {drive_file_id}")
         
         # Transcribe with ElevenLabs (full response)
-        print("🎤 Starting enhanced transcription with ElevenLabs...")
+        print(f"🎤 Starting enhanced transcription with ElevenLabs (num_speakers={num_voces})...")
         start_time = time.time()
-        elevenlabs_response = transcribe_video_with_elevenlabs_full(temp_file_path, settings.elevenlabs_api_key)
+        elevenlabs_response = transcribe_video_with_elevenlabs_full(temp_file_path, settings.elevenlabs_api_key, num_voces)
         
         # Format as script with speaker diarization
         print("📝 Formatting transcript as script...")
@@ -505,6 +514,29 @@ async def transcribe_file_with_drive_url_enhanced(
         
         error_detail = str(e) if str(e) else f"Unknown {type(e).__name__} error occurred"
         raise HTTPException(status_code=500, detail=f"Enhanced transcription failed: {error_detail}")
+
+@router.post("/create-with-speakers", response_model=Sesion)
+async def create_sesion_with_speakers(
+    sesion: SesionCreate, 
+    supabase: Client = Depends(get_supabase_client)
+):
+    """Create a new session with num_speakers parameter (psicoterapia or psicodelica)"""
+    try:
+        sesion_data = sesion.model_dump()
+        
+        # Log the num_voces parameter for debugging
+        num_voces = sesion_data.get('num_voces', 2)
+        print(f"👥 Creating session with num_voces: {num_voces}")
+        
+        # Convert datetime to ISO string for database storage
+        if 'fecha' in sesion_data and sesion_data['fecha']:
+            if hasattr(sesion_data['fecha'], 'isoformat'):
+                sesion_data['fecha'] = sesion_data['fecha'].isoformat()
+        
+        response = supabase.table("sesion").insert(sesion_data).execute()
+        return response.data[0]
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 @router.post("/", response_model=Sesion)
 async def create_sesion(

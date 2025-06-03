@@ -39,6 +39,7 @@ class SesionBase(BaseModel):
     numero_sesion: int
     video_url: Optional[str] = None
     transcripcion: Optional[str] = None
+    num_voces: Optional[int] = 2  # Number of speakers in the video for transcription
     
     # Psicoterapia specific fields
     notas: Optional[str] = None
