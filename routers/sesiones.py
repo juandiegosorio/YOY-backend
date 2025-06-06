@@ -562,7 +562,7 @@ async def read_sesiones(
     skip: int = 0, 
     limit: int = 100, 
     tipo_sesion: Optional[TipoSesion] = Query(None, description="Filter by session type"),
-    paciente_id: Optional[int] = Query(None, description="Filter by patient ID"),
+    paciente_id: Optional[str] = Query(None, description="Filter by patient ID"),
     terapeuta_id: Optional[str] = Query(None, description="Filter by therapist ID"),
     supabase: Client = Depends(get_supabase_client)
 ):
@@ -596,7 +596,7 @@ async def read_sesion(sesion_id: int, supabase: Client = Depends(get_supabase_cl
 
 @router.get("/paciente/{paciente_id}", response_model=List[Sesion])
 async def read_sesiones_by_paciente(
-    paciente_id: int, 
+    paciente_id: str, 
     tipo_sesion: Optional[TipoSesion] = Query(None, description="Filter by session type"),
     supabase: Client = Depends(get_supabase_client)
 ):

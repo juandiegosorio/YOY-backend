@@ -43,7 +43,7 @@ async def read_paciente_ejercicios(skip: int = 0, limit: int = 100, supabase: Cl
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.get("/paciente/{paciente_id}", response_model=List[PacienteEjercicio])
-async def read_paciente_ejercicios_by_paciente(paciente_id: int, supabase: Client = Depends(get_supabase_client)):
+async def read_paciente_ejercicios_by_paciente(paciente_id: str, supabase: Client = Depends(get_supabase_client)):
     try:
         # Check if paciente exists
         paciente = supabase.table("paciente").select("id").eq("id", paciente_id).execute()
@@ -52,8 +52,6 @@ async def read_paciente_ejercicios_by_paciente(paciente_id: int, supabase: Clien
 
         response = supabase.table("paciente_ejercicio").select("*").eq("paciente_id", paciente_id).execute()
         return response.data
-    except HTTPException as he:
-        raise he
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -83,7 +81,7 @@ async def update_paciente_ejercicio(id: int, paciente_ejercicio: PacienteEjercic
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.delete("/paciente/{paciente_id}/ejercicio/{ejercicio_id}")
-async def delete_paciente_ejercicio(paciente_id: int, ejercicio_id: int, supabase: Client = Depends(get_supabase_client)):
+async def delete_paciente_ejercicio(paciente_id: str, ejercicio_id: int, supabase: Client = Depends(get_supabase_client)):
     try:
         response = supabase.table("paciente_ejercicio").delete().eq("paciente_id", paciente_id).eq("ejercicio_id", ejercicio_id).execute()
         if not response.data:

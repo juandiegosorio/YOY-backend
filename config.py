@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     jwt_secret_key: str = os.getenv("JWT_SECRET_KEY")
     google_client_id: str = os.getenv("GOOGLE_CLIENT_ID")
     elevenlabs_api_key: str = os.getenv("ELEVENLABS_API_KEY")
+    openai_api_key: str = os.getenv("OPENAI_API_KEY")
 
     class Config:
         env_file = ".env"

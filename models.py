@@ -26,14 +26,15 @@ class PacienteCreate(PacienteBase):
     pass
 
 class Paciente(PacienteBase):
-    id: int
+    id: str
     fecha_creacion: datetime
 
     class Config:
         from_attributes = True
+
 class SesionBase(BaseModel):
     tipo_sesion: TipoSesion
-    paciente_id: int
+    paciente_id: str
     terapeuta_id: str
     fecha: str
     numero_sesion: int
@@ -112,7 +113,7 @@ class Modulo(ModuloBase):
         from_attributes = True
 
 class PacienteEjercicioBase(BaseModel):
-    paciente_id: int
+    paciente_id: str
     ejercicio_id: int
 
 class PacienteEjercicioCreate(PacienteEjercicioBase):
@@ -125,7 +126,7 @@ class PacienteEjercicio(PacienteEjercicioBase):
         from_attributes = True
 
 class PacienteModuloBase(BaseModel):
-    paciente_id: int
+    paciente_id: str
     modulo_id: int
 
 class PacienteModuloCreate(PacienteModuloBase):
@@ -267,4 +268,43 @@ class EnhancedTranscriptionResponse(BaseModel):
     status: str
     processing_time: Optional[float] = None
     language_code: Optional[str] = None
-    language_probability: Optional[float] = None 
+    language_probability: Optional[float] = None
+
+# =====================================================
+# MODELOS PARA CONVERSACIONES DE IA (Añadido)
+# =====================================================
+
+class ConversacionIABase(BaseModel):
+    usuario_id: str
+    tipo_conversacion: str  # "general" o "paciente_especifico"
+    paciente_id: Optional[str] = None
+    titulo: Optional[str] = None
+    ultimo_mensaje_en: datetime
+
+class ConversacionIACreate(ConversacionIABase):
+    pass
+
+class ConversacionIA(ConversacionIABase):
+    id: int
+    creado_en: datetime
+    
+    class Config:
+        from_attributes = True
+
+class MensajeIABase(BaseModel):
+    conversacion_id: int
+    contenido: str
+    rol: str  # "usuario" o "asistente"
+    marca_tiempo: datetime
+
+class MensajeIACreate(MensajeIABase):
+    pass
+
+class MensajeIA(MensajeIABase):
+    id: int
+    
+    class Config:
+        from_attributes = True
+
+class ConversacionIAConMensajes(ConversacionIA):
+    mensajes: List[MensajeIA] = [] 

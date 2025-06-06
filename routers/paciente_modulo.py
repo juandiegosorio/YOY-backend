@@ -43,7 +43,7 @@ async def read_paciente_modulos(skip: int = 0, limit: int = 100, supabase: Clien
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.get("/paciente/{paciente_id}", response_model=List[PacienteModulo])
-async def read_paciente_modulos_by_paciente(paciente_id: int, supabase: Client = Depends(get_supabase_client)):
+async def read_paciente_modulos_by_paciente(paciente_id: str, supabase: Client = Depends(get_supabase_client)):
     try:
         # Check if paciente exists
         paciente = supabase.table("paciente").select("id").eq("id", paciente_id).execute()
@@ -83,7 +83,7 @@ async def update_paciente_modulo(id: int, paciente_modulo: PacienteModuloCreate,
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.delete("/paciente/{paciente_id}/modulo/{modulo_id}")
-async def delete_paciente_modulo(paciente_id: int, modulo_id: int, supabase: Client = Depends(get_supabase_client)):
+async def delete_paciente_modulo(paciente_id: str, modulo_id: int, supabase: Client = Depends(get_supabase_client)):
     try:
         response = supabase.table("paciente_modulo").delete().eq("paciente_id", paciente_id).eq("modulo_id", modulo_id).execute()
         if not response.data:
