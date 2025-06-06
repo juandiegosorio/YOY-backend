@@ -657,3 +657,47 @@ async def delete_sesion(sesion_id: int, supabase: Client = Depends(get_supabase_
         return {"message": "Sesión deleted successfully"}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+@router.post("/{sesion_id}/generar-analisis")
+async def generate_session_analysis(sesion_id: int, supabase: Client = Depends(get_supabase_client)):
+    """Generate AI analysis for a therapy session"""
+    try:
+        # Get session data
+        response = supabase.table("sesion").select("*").eq("id", sesion_id).execute()
+        
+        if not response.data:
+            raise HTTPException(status_code=404, detail="Sesión no encontrada")
+        
+        session_data = response.data[0]
+        
+        # Check if transcript exists
+        if not session_data.get('transcripcion'):
+            raise HTTPException(status_code=400, detail="No se puede generar análisis sin transcripción")
+        
+        # Import here to avoid circular imports
+        from langgraph_agent import create_therapy_agent
+        from config import get_settings
+        
+        settings = get_settings()
+        
+        # Create AI agent
+        agent = create_therapy_agent(settings.openai_api_key)
+        
+        # Generate analysis
+        analysis = await agent.analyze_session(session_data)
+        
+        # Update session with analysis
+        update_response = supabase.table("sesion").update({
+            "analisis_ia": analysis
+        }).eq("id", sesion_id).execute()
+        
+        if not update_response.data:
+            raise HTTPException(status_code=500, detail="Error al guardar el análisis")
+        
+        return {"message": "Análisis generado exitosamente", "analisis": analysis}
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error generating session analysis: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error interno del servidor: {str(e)}")

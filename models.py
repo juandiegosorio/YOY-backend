@@ -41,6 +41,7 @@ class SesionBase(BaseModel):
     video_url: Optional[str] = None
     transcripcion: Optional[str] = None
     num_voces: Optional[int] = 2  # Number of speakers in the video for transcription
+    analisis_ia: Optional[str] = None  # AI-generated session analysis
     
     # Psicoterapia specific fields
     notas: Optional[str] = None
