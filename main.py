@@ -34,7 +34,7 @@ app.add_middleware(
         "http://localhost:8081", 
         "http://127.0.0.1:8080",
         "http://localhost:5173",  # Vite default
-        "https://f1a4-190-130-105-129.ngrok-free.app",  # ✅ Add your specific frontend URL
+        "https://de1f-191-156-4-71.ngrok-free.app",  # ✅ Add your specific frontend URL
         "https://*.ngrok-free.app",  # ngrok domains
         "https://*.ngrok.app",       # ngrok domains
         "https://*.ngrok.io",        # ngrok legacy domains
