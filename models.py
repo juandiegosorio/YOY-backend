@@ -3,10 +3,29 @@ from typing import Optional, List, Literal
 from datetime import datetime
 from enum import Enum
 
-# Define the session type enum
+# Session types are now dynamic from the database
+# Legacy enum kept for backward compatibility
 class TipoSesion(str, Enum):
     psicoterapia = "psicoterapia"
     psicodelica = "psicodelica"
+
+# New models for flexible session types
+class CampoSesion(BaseModel):
+    nombre: str
+    tipo: str  # "text", "textarea", "number", "select", "checkbox"
+    requerido: bool = True
+    opciones: Optional[List[str]] = None  # For select fields
+    placeholder: Optional[str] = None
+
+class TipoSesionCustom(BaseModel):
+    id: str
+    nombre: str
+    descripcion: Optional[str] = None
+    terapeuta_id: str
+    campos: List[CampoSesion] = []
+    activo: bool = True
+    fecha_creacion: datetime
+    fecha_actualizacion: datetime
 
 class PacienteBase(BaseModel):
     nombre: str
@@ -33,7 +52,8 @@ class Paciente(PacienteBase):
         from_attributes = True
 
 class SesionBase(BaseModel):
-    tipo_sesion: TipoSesion
+    # New required field for session types
+    tipo_sesion_id: str  # Foreign key to tipo_sesion table
     paciente_id: str
     terapeuta_id: str
     fecha: str
@@ -43,39 +63,20 @@ class SesionBase(BaseModel):
     num_voces: Optional[int] = 2  # Number of speakers in the video for transcription
     analisis_ia: Optional[str] = None  # AI-generated session analysis
     
-    # Psicoterapia specific fields
+    # Dynamic fields for custom session types (stored as JSON)
+    campos_datos: Optional[dict] = {}  # Dynamic data based on session type fields
+    
+    # Legacy fields for backward compatibility with existing data
     notas: Optional[str] = None
     temas_importantes: Optional[str] = None
-    
-    # Psicodelica specific fields
     intencion: Optional[str] = None
-    tipo_medicina: Optional[str] = None
-    cantidad: Optional[float] = None
     observaciones: Optional[str] = None
-
-    @validator('notas')
-    def validate_psicoterapia_notas(cls, v, values):
-        if values.get('tipo_sesion') == TipoSesion.psicoterapia and not v:
-            raise ValueError('notas is required for psicoterapia sessions')
-        return v
-
-    @validator('intencion')
-    def validate_psicodelica_intencion(cls, v, values):
-        if values.get('tipo_sesion') == TipoSesion.psicodelica and not v:
-            raise ValueError('intencion is required for psicodelica sessions')
-        return v
-
-    @validator('tipo_medicina')
-    def validate_psicodelica_medicina(cls, v, values):
-        if values.get('tipo_sesion') == TipoSesion.psicodelica and not v:
-            raise ValueError('tipo_medicina is required for psicodelica sessions')
-        return v
 
 class SesionCreate(SesionBase):
     pass
 
 class Sesion(SesionBase):
-    id: int
+    id: str  # Changed to UUID
     created_at: datetime
 
     class Config:

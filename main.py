@@ -17,7 +17,8 @@ from routers import (
     modulo_ejercicio,
     auth,
     terapeuta,
-    ai_agent
+    ai_agent,
+    tipo_sesion
 )
 
 app = FastAPI(
@@ -51,6 +52,7 @@ app.include_router(auth.router)
 app.include_router(terapeuta.router)
 app.include_router(pacientes.router)
 app.include_router(sesiones.router)
+app.include_router(tipo_sesion.router)
 app.include_router(ejercicio.router)
 app.include_router(modulo.router)
 app.include_router(paciente_ejercicio.router)

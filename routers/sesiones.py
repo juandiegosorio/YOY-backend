@@ -152,6 +152,34 @@ def format_time(seconds: float) -> str:
     seconds = int(seconds % 60)
     return f"{minutes:02d}:{seconds:02d}"
 
+async def get_or_create_legacy_session_type(session_type: str, terapeuta_id: str, supabase: Client) -> str:
+    """Get or create a session type for legacy session types (psicoterapia, psicodelica)"""
+    try:
+        # Try to find existing session type for this therapist
+        result = supabase.table('tipo_sesion').select("id").eq('nombre', session_type).eq('terapeuta_id', terapeuta_id).execute()
+        
+        if result.data:
+            return result.data[0]['id']
+        
+        # Create default session type if it doesn't exist
+        session_type_data = {
+            'nombre': session_type,
+            'descripcion': f'Tipo de sesión {session_type} (creado automáticamente)',
+            'terapeuta_id': terapeuta_id,
+            'campos': [],  # Empty fields for legacy types
+            'activo': True
+        }
+        
+        result = supabase.table('tipo_sesion').insert(session_type_data).execute()
+        
+        if result.data:
+            return result.data[0]['id']
+        else:
+            raise HTTPException(status_code=500, detail=f"No se pudo crear el tipo de sesión {session_type}")
+            
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error al obtener/crear tipo de sesión: {str(e)}")
+
 def transcribe_video_with_elevenlabs(file_path: str, api_key: str, num_speakers: int = 2) -> str:
     """Legacy function for backward compatibility - returns just text"""
     try:
@@ -543,7 +571,7 @@ async def create_sesion(
     sesion: SesionCreate, 
     supabase: Client = Depends(get_supabase_client)
 ):
-    """Create a new session (psicoterapia or psicodelica)"""
+    """Create a new session - handles both custom and legacy session types"""
     try:
         sesion_data = sesion.model_dump()
         
@@ -551,6 +579,10 @@ async def create_sesion(
         if 'fecha' in sesion_data and sesion_data['fecha']:
             if hasattr(sesion_data['fecha'], 'isoformat'):
                 sesion_data['fecha'] = sesion_data['fecha'].isoformat()
+        
+        # Ensure we have a tipo_sesion_id - this is now required
+        if not sesion_data.get('tipo_sesion_id'):
+            raise HTTPException(status_code=400, detail="tipo_sesion_id is required")
         
         response = supabase.table("sesion").insert(sesion_data).execute()
         return response.data[0]
@@ -561,7 +593,7 @@ async def create_sesion(
 async def read_sesiones(
     skip: int = 0, 
     limit: int = 100, 
-    tipo_sesion: Optional[TipoSesion] = Query(None, description="Filter by session type"),
+    tipo_sesion_id: Optional[str] = Query(None, description="Filter by session type ID"),
     paciente_id: Optional[str] = Query(None, description="Filter by patient ID"),
     terapeuta_id: Optional[str] = Query(None, description="Filter by therapist ID"),
     supabase: Client = Depends(get_supabase_client)
@@ -571,8 +603,8 @@ async def read_sesiones(
         query = supabase.table("sesion").select("*")
         
         # Apply filters
-        if tipo_sesion:
-            query = query.eq("tipo_sesion", tipo_sesion.value)
+        if tipo_sesion_id:
+            query = query.eq("tipo_sesion_id", tipo_sesion_id)
         if paciente_id:
             query = query.eq("paciente_id", paciente_id)
         if terapeuta_id:
@@ -584,7 +616,7 @@ async def read_sesiones(
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.get("/{sesion_id}", response_model=Sesion)
-async def read_sesion(sesion_id: int, supabase: Client = Depends(get_supabase_client)):
+async def read_sesion(sesion_id: str, supabase: Client = Depends(get_supabase_client)):
     """Get a specific session by ID"""
     try:
         response = supabase.table("sesion").select("*").eq("id", sesion_id).execute()
@@ -597,15 +629,15 @@ async def read_sesion(sesion_id: int, supabase: Client = Depends(get_supabase_cl
 @router.get("/paciente/{paciente_id}", response_model=List[Sesion])
 async def read_sesiones_by_paciente(
     paciente_id: str, 
-    tipo_sesion: Optional[TipoSesion] = Query(None, description="Filter by session type"),
+    tipo_sesion_id: Optional[str] = Query(None, description="Filter by session type ID"),
     supabase: Client = Depends(get_supabase_client)
 ):
     """Get all sessions for a specific patient"""
     try:
         query = supabase.table("sesion").select("*").eq("paciente_id", paciente_id)
         
-        if tipo_sesion:
-            query = query.eq("tipo_sesion", tipo_sesion.value)
+        if tipo_sesion_id:
+            query = query.eq("tipo_sesion_id", tipo_sesion_id)
             
         response = query.order("fecha", desc=True).execute()
         return response.data
@@ -615,15 +647,15 @@ async def read_sesiones_by_paciente(
 @router.get("/terapeuta/{terapeuta_id}", response_model=List[Sesion])
 async def read_sesiones_by_terapeuta(
     terapeuta_id: str, 
-    tipo_sesion: Optional[TipoSesion] = Query(None, description="Filter by session type"),
+    tipo_sesion_id: Optional[str] = Query(None, description="Filter by session type ID"),
     supabase: Client = Depends(get_supabase_client)
 ):
     """Get all sessions for a specific therapist"""
     try:
         query = supabase.table("sesion").select("*").eq("terapeuta_id", terapeuta_id)
         
-        if tipo_sesion:
-            query = query.eq("tipo_sesion", tipo_sesion.value)
+        if tipo_sesion_id:
+            query = query.eq("tipo_sesion_id", tipo_sesion_id)
             
         response = query.order("fecha", desc=True).execute()
         return response.data
@@ -632,7 +664,7 @@ async def read_sesiones_by_terapeuta(
 
 @router.put("/{sesion_id}", response_model=Sesion)
 async def update_sesion(
-    sesion_id: int, 
+    sesion_id: str, 
     sesion: SesionCreate, 
     supabase: Client = Depends(get_supabase_client)
 ):
@@ -648,7 +680,7 @@ async def update_sesion(
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.delete("/{sesion_id}")
-async def delete_sesion(sesion_id: int, supabase: Client = Depends(get_supabase_client)):
+async def delete_sesion(sesion_id: str, supabase: Client = Depends(get_supabase_client)):
     """Delete a session"""
     try:
         response = supabase.table("sesion").delete().eq("id", sesion_id).execute()
@@ -659,7 +691,7 @@ async def delete_sesion(sesion_id: int, supabase: Client = Depends(get_supabase_
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.post("/{sesion_id}/generar-analisis")
-async def generate_session_analysis(sesion_id: int, supabase: Client = Depends(get_supabase_client)):
+async def generate_session_analysis(sesion_id: str, supabase: Client = Depends(get_supabase_client)):
     """Generate AI analysis for a therapy session"""
     try:
         # Get session data
@@ -701,3 +733,43 @@ async def generate_session_analysis(sesion_id: int, supabase: Client = Depends(g
     except Exception as e:
         print(f"Error generating session analysis: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error interno del servidor: {str(e)}")
+
+@router.post("/create-default-session-types/{terapeuta_id}")
+async def create_default_session_types(terapeuta_id: str, supabase: Client = Depends(get_supabase_client)):
+    """Create default session types (psicoterapia, psicodelica) for a therapist if they don't exist"""
+    try:
+        default_types = [
+            {
+                'nombre': 'psicoterapia',
+                'descripcion': 'Sesión de psicoterapia tradicional',
+                'campos': []
+            },
+            {
+                'nombre': 'psicodelica', 
+                'descripcion': 'Sesión de terapia psicodélica',
+                'campos': []
+            }
+        ]
+        
+        created_types = []
+        
+        for tipo_data in default_types:
+            # Check if it already exists
+            existing = supabase.table('tipo_sesion').select("id").eq('nombre', tipo_data['nombre']).eq('terapeuta_id', terapeuta_id).execute()
+            
+            if not existing.data:
+                # Create it
+                new_type = {
+                    **tipo_data,
+                    'terapeuta_id': terapeuta_id,
+                    'activo': True
+                }
+                
+                result = supabase.table('tipo_sesion').insert(new_type).execute()
+                if result.data:
+                    created_types.append(result.data[0])
+        
+        return {"message": f"Created {len(created_types)} default session types", "created_types": created_types}
+        
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))

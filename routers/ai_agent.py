@@ -29,8 +29,6 @@ class SessionAnalysisRequest(BaseModel):
     notas: Optional[str] = None
     temas_importantes: Optional[str] = None
     intencion: Optional[str] = None
-    tipo_medicina: Optional[str] = None
-    cantidad: Optional[float] = None
     observaciones: Optional[str] = None
 
 class SessionAnalysisResponse(BaseModel):
