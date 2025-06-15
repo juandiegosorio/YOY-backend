@@ -28,18 +28,15 @@ class TipoSesionCustom(BaseModel):
     fecha_actualizacion: datetime
 
 class PacienteBase(BaseModel):
-    nombre: str
-    apellido: str
-    edad: int
-    estado_civil: str
-    profesion_ocupacion: str
-    nivel_escolaridad: str
-    ha_hecho_terapia: bool
-    ha_hecho_psicodelicos: Optional[bool] = None
-    ha_hecho_constelaciones: Optional[bool] = None
-    propuesta_terapia: str
-    tipo_servicio: Optional[str] = None  # Made optional - will be derived from sessions
-    terapeuta_id: Optional[str] = None # Added: Link to User ID of the therapist
+    user_id: str  # Foreign key to users table
+    fecha_ingreso: Optional[str] = None  # When they started therapy
+    estado_terapia: Optional[str] = "activo"  # 'activo', 'pausado', 'completado', 'inactivo'
+    notas_terapeuticas: Optional[str] = None  # Private therapist notes
+    objetivos_terapia: Optional[str] = None  # Therapy goals
+    plan_tratamiento: Optional[str] = None  # Treatment plan
+    total_sesiones: Optional[int] = 0  # Total number of sessions
+    ultima_sesion: Optional[str] = None  # Date of last session
+    proxima_cita: Optional[str] = None  # Next appointment date
 
 class PacienteCreate(PacienteBase):
     pass
@@ -47,6 +44,77 @@ class PacienteCreate(PacienteBase):
 class Paciente(PacienteBase):
     id: str
     fecha_creacion: datetime
+
+    class Config:
+        from_attributes = True
+
+# New unified patient creation model
+class UnifiedPatientCreate(BaseModel):
+    # Required fields for patient creation
+    email: EmailStr  # Will be used for patient login
+    telefono_paciente: str  # Required phone number
+    
+    # Patient personal information (will go to users table)
+    nombre: str
+    apellido: str
+    edad: Optional[int] = None
+    estado_civil: Optional[str] = None
+    profesion_ocupacion: Optional[str] = None
+    nivel_escolaridad: Optional[str] = None
+    ha_hecho_terapia: Optional[bool] = None
+    ha_hecho_psicodelicos: Optional[bool] = None
+    ha_hecho_constelaciones: Optional[bool] = None
+    propuesta_terapia: Optional[str] = None
+    tipo_servicio: Optional[str] = None
+    
+    # Therapy-specific information (will go to paciente table)
+    fecha_ingreso: Optional[str] = None
+    estado_terapia: Optional[str] = "activo"
+    notas_terapeuticas: Optional[str] = None
+    objetivos_terapia: Optional[str] = None
+    plan_tratamiento: Optional[str] = None
+
+# Response model for patient creation with login credentials
+class PatientCreationResponse(BaseModel):
+    patient_id: str
+    user_id: str
+    email: str
+    temporary_password: str
+    message: str
+
+# Combined patient data for frontend display
+class UnifiedPatientDisplay(BaseModel):
+    # Patient record info
+    id: str  # paciente.id
+    fecha_creacion: datetime
+    
+    # User info
+    user_id: str
+    email: str
+    
+    # Personal information from users table
+    nombre: str
+    apellido: str
+    edad: Optional[int] = None
+    estado_civil: Optional[str] = None
+    profesion_ocupacion: Optional[str] = None
+    nivel_escolaridad: Optional[str] = None
+    ha_hecho_terapia: Optional[bool] = None
+    ha_hecho_psicodelicos: Optional[bool] = None
+    ha_hecho_constelaciones: Optional[bool] = None
+    propuesta_terapia: Optional[str] = None
+    tipo_servicio: Optional[str] = None
+    telefono_paciente: Optional[str] = None
+    
+    # Therapy-specific information from paciente table
+    fecha_ingreso: Optional[str] = None
+    estado_terapia: Optional[str] = None
+    notas_terapeuticas: Optional[str] = None
+    objetivos_terapia: Optional[str] = None
+    plan_tratamiento: Optional[str] = None
+    total_sesiones: Optional[int] = 0
+    ultima_sesion: Optional[str] = None
+    proxima_cita: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -155,9 +223,11 @@ class ModuloEjercicio(ModuloEjercicioBase):
 class UserBase(BaseModel):
     email: EmailStr
     name: str
-    google_id: str
+    google_id: Optional[str] = None  # Made optional for patient accounts
     role: str  # 'terapeuta' or 'paciente'
-    contrasenia:Optional[str] = None
+    contrasenia: Optional[str] = None
+    
+    # Therapist-specific fields
     especialidad: Optional[str] = None
     licencia: Optional[str] = None
     telefono: Optional[str] = None
@@ -165,6 +235,18 @@ class UserBase(BaseModel):
     biografia: Optional[str] = None
     estudios: Optional[List[dict]] = []
     certificaciones: Optional[List[dict]] = []
+    
+    # Patient-specific fields (moved from paciente table)
+    edad: Optional[int] = None
+    estado_civil: Optional[str] = None
+    profesion_ocupacion: Optional[str] = None
+    nivel_escolaridad: Optional[str] = None
+    ha_hecho_terapia: Optional[bool] = None
+    ha_hecho_psicodelicos: Optional[bool] = None
+    ha_hecho_constelaciones: Optional[bool] = None
+    propuesta_terapia: Optional[str] = None
+    tipo_servicio: Optional[str] = None
+    telefono_paciente: Optional[str] = None  # Patient phone number
 
 class UserCreate(UserBase):
     pass

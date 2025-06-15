@@ -1,14 +1,28 @@
 from fastapi import APIRouter, HTTPException, Depends, status
 from typing import List
 from database import get_supabase_client
-from models import Paciente, PacienteCreate
+from models import Paciente, PacienteCreate, UnifiedPatientCreate, PatientCreationResponse, UnifiedPatientDisplay
 from supabase import Client
 from routers.auth import get_current_user
+import secrets
+import string
+import bcrypt
+from datetime import datetime
 
 router = APIRouter(
     prefix="/pacientes",
     tags=["pacientes"]
 )
+
+def generate_secure_password(length: int = 12) -> str:
+    """Generate a secure temporary password"""
+    alphabet = string.ascii_letters + string.digits + "!@#$%^&*"
+    password = ''.join(secrets.choice(alphabet) for _ in range(length))
+    return password
+
+def hash_password(password: str) -> str:
+    """Hash a password using bcrypt"""
+    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
 def derive_service_types_from_sessions(supabase: Client, paciente_id: int) -> str:
     """Derive service types based on patient's session history"""
@@ -38,6 +52,113 @@ def derive_service_types_from_sessions(supabase: Client, paciente_id: int) -> st
     except Exception as e:
         print(f"Error deriving service types for patient {paciente_id}: {e}")
         return None
+
+@router.post("/unified", response_model=PatientCreationResponse)
+async def create_unified_patient(
+    patient_data: UnifiedPatientCreate, 
+    supabase: Client = Depends(get_supabase_client), 
+    current_user: dict = Depends(get_current_user)
+):
+    """Create a patient with both user account and patient record"""
+    if current_user.get('role') != "terapeuta":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only therapists can create patients."
+        )
+    
+    terapeuta_id = current_user.get('id')
+    if not terapeuta_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Therapist ID not found in token."
+        )
+
+    try:
+        # Check if email already exists
+        existing_user = supabase.table("users").select("id").eq("email", patient_data.email).execute()
+        if existing_user.data:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"A user with email {patient_data.email} already exists."
+            )
+
+        # Generate secure temporary password
+        temporary_password = generate_secure_password()
+        
+        # Hash the password before storing in database
+        hashed_password = hash_password(temporary_password)
+        
+        # Create user account for patient
+        user_data = {
+            "email": patient_data.email,
+            "name": f"{patient_data.nombre} {patient_data.apellido}",
+            "role": "paciente",
+            "contrasenia": hashed_password,  # Store hashed password securely
+            "google_id": None,
+            
+            # Patient personal information
+            "edad": patient_data.edad,
+            "estado_civil": patient_data.estado_civil,
+            "profesion_ocupacion": patient_data.profesion_ocupacion,
+            "nivel_escolaridad": patient_data.nivel_escolaridad,
+            "ha_hecho_terapia": patient_data.ha_hecho_terapia,
+            "ha_hecho_psicodelicos": patient_data.ha_hecho_psicodelicos,
+            "ha_hecho_constelaciones": patient_data.ha_hecho_constelaciones,
+            "propuesta_terapia": patient_data.propuesta_terapia,
+            "tipo_servicio": patient_data.tipo_servicio,
+            "telefono_paciente": patient_data.telefono_paciente
+        }
+        
+        user_response = supabase.table("users").insert(user_data).execute()
+        if not user_response.data or len(user_response.data) == 0:
+            raise HTTPException(status_code=500, detail="Failed to create user account for patient.")
+        
+        created_user = user_response.data[0]
+        
+        # Create patient record
+        patient_record_data = {
+            "user_id": created_user['id'],
+            "fecha_ingreso": patient_data.fecha_ingreso or datetime.now().date().isoformat(),
+            "estado_terapia": patient_data.estado_terapia,
+            "notas_terapeuticas": patient_data.notas_terapeuticas,
+            "objetivos_terapia": patient_data.objetivos_terapia,
+            "plan_tratamiento": patient_data.plan_tratamiento,
+            "total_sesiones": 0,
+            "ultima_sesion": None,
+            "proxima_cita": None
+        }
+        
+        patient_response = supabase.table("paciente").insert(patient_record_data).execute()
+        if not patient_response.data or len(patient_response.data) == 0:
+            # Rollback: delete the created user
+            supabase.table("users").delete().eq("id", created_user['id']).execute()
+            raise HTTPException(status_code=500, detail="Failed to create patient record.")
+        
+        created_patient = patient_response.data[0]
+        
+        # Create therapist-patient relationship
+        relation_data = {"user_id": terapeuta_id, "paciente_id": created_patient['id']}
+        relation_response = supabase.table("users_paciente").insert(relation_data).execute()
+        
+        if not relation_response.data or len(relation_response.data) == 0:
+            # Rollback: delete both user and patient records
+            supabase.table("paciente").delete().eq("id", created_patient['id']).execute()
+            supabase.table("users").delete().eq("id", created_user['id']).execute()
+            raise HTTPException(status_code=500, detail="Failed to link patient to therapist.")
+        
+        return PatientCreationResponse(
+            patient_id=created_patient['id'],
+            user_id=created_user['id'],
+            email=patient_data.email,
+            temporary_password=temporary_password,  # Return plain text password for display (hashed version is stored in DB)
+            message="Patient created successfully! Please share these login credentials with the patient."
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error creating unified patient: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
 
 @router.post("/", response_model=Paciente)
 async def create_paciente(paciente: PacienteCreate, supabase: Client = Depends(get_supabase_client), current_user: dict = Depends(get_current_user)):
@@ -85,6 +206,96 @@ async def create_paciente(paciente: PacienteCreate, supabase: Client = Depends(g
         print(f"Error creating patient: {e}")
         raise HTTPException(status_code=400, detail=str(e))
 
+@router.get("/unified", response_model=List[UnifiedPatientDisplay])
+async def read_unified_patients(
+    skip: int = 0, 
+    limit: int = 100, 
+    supabase: Client = Depends(get_supabase_client),
+    current_user: dict = Depends(get_current_user)
+):
+    """Get unified patient data combining users and paciente tables"""
+    if current_user.get('role') != "terapeuta":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only therapists can view the patient list."
+        )
+    
+    terapeuta_id = current_user.get('id')
+    if not terapeuta_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Therapist ID not found in token."
+        )
+
+    try:
+        # Fetch paciente_ids associated with the therapist from users_paciente table
+        user_paciente_response = supabase.table("users_paciente").select("paciente_id").eq("user_id", terapeuta_id).execute()
+        
+        if not user_paciente_response.data:
+            return [] # No patients found for this therapist
+
+        paciente_ids = [item['paciente_id'] for item in user_paciente_response.data]
+        
+        if not paciente_ids:
+            return []
+
+        # Fetch patient records with user data via JOIN
+        # Using RPC or manual join since Supabase doesn't support complex joins directly
+        patients_response = supabase.table("paciente").select("*").in_("id", paciente_ids).order("fecha_creacion", desc=True).range(skip, skip + limit - 1).execute()
+        
+        unified_patients = []
+        for patient_record in patients_response.data:
+            # Fetch corresponding user data
+            user_response = supabase.table("users").select("*").eq("id", patient_record['user_id']).single().execute()
+            
+            if user_response.data:
+                user_data = user_response.data
+                
+                # Derive service type from sessions
+                tipo_servicio = derive_service_types_from_sessions(supabase, patient_record['id'])
+                
+                # Combine data
+                unified_patient = UnifiedPatientDisplay(
+                    # Patient record info
+                    id=patient_record['id'],
+                    fecha_creacion=patient_record['fecha_creacion'],
+                    
+                    # User info
+                    user_id=user_data['id'],
+                    email=user_data['email'],
+                    
+                    # Personal information from users table
+                    nombre=user_data.get('name', '').split(' ')[0] if user_data.get('name') else '',
+                    apellido=' '.join(user_data.get('name', '').split(' ')[1:]) if user_data.get('name') and len(user_data.get('name', '').split(' ')) > 1 else '',
+                    edad=user_data.get('edad'),
+                    estado_civil=user_data.get('estado_civil'),
+                    profesion_ocupacion=user_data.get('profesion_ocupacion'),
+                    nivel_escolaridad=user_data.get('nivel_escolaridad'),
+                    ha_hecho_terapia=user_data.get('ha_hecho_terapia'),
+                    ha_hecho_psicodelicos=user_data.get('ha_hecho_psicodelicos'),
+                    ha_hecho_constelaciones=user_data.get('ha_hecho_constelaciones'),
+                    propuesta_terapia=user_data.get('propuesta_terapia'),
+                    tipo_servicio=tipo_servicio,
+                    telefono_paciente=user_data.get('telefono_paciente'),
+                    
+                    # Therapy-specific information from paciente table
+                    fecha_ingreso=patient_record.get('fecha_ingreso'),
+                    estado_terapia=patient_record.get('estado_terapia'),
+                    notas_terapeuticas=patient_record.get('notas_terapeuticas'),
+                    objetivos_terapia=patient_record.get('objetivos_terapia'),
+                    plan_tratamiento=patient_record.get('plan_tratamiento'),
+                    total_sesiones=patient_record.get('total_sesiones', 0),
+                    ultima_sesion=patient_record.get('ultima_sesion'),
+                    proxima_cita=patient_record.get('proxima_cita')
+                )
+                
+                unified_patients.append(unified_patient)
+        
+        return unified_patients
+    except Exception as e:
+        print(f"Error reading unified patients: {e}")
+        raise HTTPException(status_code=500, detail=f"An error occurred while fetching patients: {str(e)}")
+
 @router.get("/", response_model=List[Paciente])
 async def read_pacientes(
     skip: int = 0, 
@@ -92,6 +303,7 @@ async def read_pacientes(
     supabase: Client = Depends(get_supabase_client),
     current_user: dict = Depends(get_current_user)
 ):
+    """Legacy endpoint - kept for backward compatibility"""
     if current_user.get('role') != "terapeuta":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -230,32 +442,54 @@ async def delete_paciente(
                 detail="You do not have permission to delete this patient or patient not found."
             )
 
-        # First, delete the relationship in users_paciente
-        # This is important if there are foreign key constraints that might prevent patient deletion
-        # or if you want to ensure the link is gone even if patient deletion fails for some other reason.
-        # However, with ON DELETE CASCADE on users_paciente for paciente_id, deleting the patient
-        # should automatically remove the corresponding entries from users_paciente.
-        # For explicitness and control, one might delete from users_paciente first.
-        # For simplicity with ON DELETE CASCADE, just deleting the patient is enough.
-
-        # Assuming ON DELETE CASCADE is working as expected from your table definition for paciente_id FK in users_paciente.
-        response = supabase.table("paciente").delete().eq("id", paciente_id).execute()
+        # Get the patient record to find the associated user_id
+        patient_response = supabase.table("paciente").select("user_id").eq("id", paciente_id).execute()
         
-        # The response for a delete operation might not contain data in `response.data` even on success.
-        # Supabase typically returns a list of the deleted records. If it's empty, it might mean
-        # nothing was deleted (e.g., patient_id didn't exist), or it's just how the client handles it.
-        # We've already confirmed the therapist has rights and the patient (at least the link) exists.
-        # So, if the delete call doesn't raise an error, we can assume it's successful.
+        if not patient_response.data:
+            raise HTTPException(status_code=404, detail="Patient not found")
+        
+        patient_user_id = patient_response.data[0]["user_id"]
 
-        # Check if any data was returned, often it's the deleted record(s)
-        # if not response.data:
-        #     # This condition might be too strict if Supabase returns empty list on successful delete of 1 item.
-        #     # Consider checking response.error or status code if available and more reliable.
-        #     # For now, let's assume if no exception, it's okay.
-        #     pass
-
-
-        return {"message": "Paciente deleted successfully"}
+        # Delete related records in the correct order to avoid foreign key constraint violations
+        
+        # 1. Delete sessions for this patient
+        try:
+            supabase.table("sesion").delete().eq("paciente_id", paciente_id).execute()
+        except Exception as e:
+            print(f"Warning: Error deleting sessions for patient {paciente_id}: {e}")
+        
+        # 2. Delete patient-exercise associations
+        try:
+            supabase.table("paciente_ejercicio").delete().eq("paciente_id", paciente_id).execute()
+        except Exception as e:
+            print(f"Warning: Error deleting patient-exercise associations for patient {paciente_id}: {e}")
+        
+        # 3. Delete patient-module associations
+        try:
+            supabase.table("paciente_modulo").delete().eq("paciente_id", paciente_id).execute()
+        except Exception as e:
+            print(f"Warning: Error deleting patient-module associations for patient {paciente_id}: {e}")
+        
+        # 4. Delete AI conversations for this patient
+        try:
+            supabase.table("conversacion_ia").delete().eq("paciente_id", paciente_id).execute()
+        except Exception as e:
+            print(f"Warning: Error deleting AI conversations for patient {paciente_id}: {e}")
+        
+        # 5. Delete the relationship in users_paciente
+        users_paciente_response = supabase.table("users_paciente").delete().eq("paciente_id", paciente_id).execute()
+        
+        # 6. Delete the patient record
+        paciente_response = supabase.table("paciente").delete().eq("id", paciente_id).execute()
+        
+        # 7. Delete the associated user account
+        try:
+            user_response = supabase.table("users").delete().eq("id", patient_user_id).execute()
+        except Exception as e:
+            print(f"Warning: Error deleting user account {patient_user_id}: {e}")
+            # Don't fail the whole operation if user deletion fails
+        
+        return {"message": "Patient and associated data deleted successfully"}
     except HTTPException:
         raise
     except Exception as e:
