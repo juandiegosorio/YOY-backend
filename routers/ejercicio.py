@@ -1,5 +1,7 @@
 from fastapi import APIRouter, HTTPException, Depends, status
-from typing import List
+from typing import List, Optional
+from datetime import datetime
+from pydantic import BaseModel
 from database import get_supabase_client
 from models import Ejercicio, EjercicioCreate
 from supabase import Client
@@ -65,6 +67,120 @@ async def read_ejercicios(
         return response.data
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+# Patient Exercise Models
+class PatientExerciseDetail(BaseModel):
+    id: int
+    titulo: str
+    descripcion: Optional[str] = None
+    categoria: Optional[str] = None
+    archivo_url: Optional[str] = None
+    fecha_creacion: datetime
+    asignado_en: datetime
+    
+    class Config:
+        from_attributes = True
+
+# Helper function to get patient ID from user ID
+async def get_patient_id_from_user_id(user_id: str, supabase: Client) -> str:
+    """Get patient ID from user ID"""
+    try:
+        result = supabase.table("paciente").select("id").eq("user_id", user_id).execute()
+        if not result.data:
+            raise HTTPException(status_code=404, detail="Patient record not found for this user")
+        return result.data[0]['id']
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error finding patient record: {str(e)}")
+
+# Patient-specific exercise endpoints (MUST be before generic /{ejercicio_id} route)
+@router.get("/paciente/mis-ejercicios", response_model=List[PatientExerciseDetail])
+async def get_patient_exercises(
+    supabase: Client = Depends(get_supabase_client),
+    current_user: dict = Depends(get_current_user)
+):
+    """Get all exercises assigned to the current patient"""
+    if current_user.get('role') != "paciente":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only patients can access their own exercises."
+        )
+    
+    try:
+        # Get patient ID from user ID
+        patient_id = await get_patient_id_from_user_id(current_user['id'], supabase)
+        
+        # Get exercise-patient assignments
+        assignments = supabase.table("paciente_ejercicio").select("ejercicio_id, asignado_en").eq("paciente_id", patient_id).execute()
+        
+        exercises = []
+        if assignments.data:
+            for assignment in assignments.data:
+                # Get exercise details
+                exercise_response = supabase.table("ejercicio").select("*").eq("id", assignment['ejercicio_id']).execute()
+                if exercise_response.data:
+                    exercise = exercise_response.data[0]
+                    exercises.append(PatientExerciseDetail(
+                        id=exercise['id'],
+                        titulo=exercise['titulo'],
+                        descripcion=exercise.get('descripcion'),
+                        categoria=exercise.get('categoria'),
+                        archivo_url=exercise.get('archivo_url'),
+                        fecha_creacion=exercise['fecha_creacion'],
+                        asignado_en=assignment['asignado_en']
+                    ))
+        
+        return exercises
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error retrieving patient exercises: {str(e)}")
+
+@router.get("/paciente/ejercicio/{ejercicio_id}", response_model=PatientExerciseDetail)
+async def get_patient_exercise_detail(
+    ejercicio_id: int,
+    supabase: Client = Depends(get_supabase_client),
+    current_user: dict = Depends(get_current_user)
+):
+    """Get detailed information for a specific exercise - only if assigned to current patient"""
+    if current_user.get('role') != "paciente":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only patients can access their own exercises."
+        )
+    
+    try:
+        # Get patient ID from user ID
+        patient_id = await get_patient_id_from_user_id(current_user['id'], supabase)
+        
+        # Check if exercise is assigned to this patient
+        assignment = supabase.table("paciente_ejercicio").select("asignado_en").eq("paciente_id", patient_id).eq("ejercicio_id", ejercicio_id).execute()
+        
+        if not assignment.data:
+            raise HTTPException(status_code=404, detail="Exercise not found or not assigned to you")
+        
+        # Get exercise details
+        exercise_response = supabase.table("ejercicio").select("*").eq("id", ejercicio_id).execute()
+        
+        if not exercise_response.data:
+            raise HTTPException(status_code=404, detail="Exercise not found")
+            
+        exercise = exercise_response.data[0]
+        
+        return PatientExerciseDetail(
+            id=exercise['id'],
+            titulo=exercise['titulo'],
+            descripcion=exercise.get('descripcion'),
+            categoria=exercise.get('categoria'),
+            archivo_url=exercise.get('archivo_url'),
+            fecha_creacion=exercise['fecha_creacion'],
+            asignado_en=assignment.data[0]['asignado_en']
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error retrieving exercise details: {str(e)}")
 
 @router.get("/{ejercicio_id}", response_model=Ejercicio)
 async def read_ejercicio(
@@ -152,4 +268,6 @@ async def delete_ejercicio(
             raise HTTPException(status_code=404, detail="Ejercicio not found")
         return {"message": "Ejercicio deleted successfully"}
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e)) 
+        raise HTTPException(status_code=400, detail=str(e))
+
+ 

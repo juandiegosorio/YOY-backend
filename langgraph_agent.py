@@ -70,8 +70,10 @@ class TherapyAIAgent:
             patient_response = self.supabase.table("paciente").select("*").eq("id", patient_id).execute()
             patient_data = patient_response.data[0] if patient_response.data else {}
             
-            # Get patient's sessions
-            sessions_response = self.supabase.table("sesion").select("*").eq("paciente_id", patient_id).order("fecha", desc=True).limit(10).execute()
+            # Get patient's sessions (excluding therapist confidential notes)
+            sessions_response = self.supabase.table("sesion").select(
+                "id, fecha, numero_sesion, tipo_sesion_id, transcripcion, analisis_ia, duracion_minutos, tipo_sesion(nombre)"
+            ).eq("paciente_id", patient_id).order("fecha", desc=True).limit(10).execute()
             sessions = sessions_response.data if sessions_response.data else []
             
             # Get assigned exercises via join table
@@ -121,8 +123,10 @@ class TherapyAIAgent:
                     # Create lookup dictionary for quick access
                     patient_lookup = {p['id']: p for p in patients}
             
-            # Get sessions from this therapist (without join first)
-            sessions_response = self.supabase.table("sesion").select("*").eq("terapeuta_id", therapist_id).order("fecha", desc=True).limit(50).execute()
+            # Get sessions from this therapist with proper joins
+            sessions_response = self.supabase.table("sesion").select(
+                "*, tipo_sesion(nombre)"
+            ).eq("terapeuta_id", therapist_id).order("fecha", desc=True).limit(50).execute()
             sessions = sessions_response.data if sessions_response.data else []
             
             # Enrich sessions with patient data
@@ -164,7 +168,7 @@ class TherapyAIAgent:
             
             for session in enriched_sessions:
                 # Count session types
-                session_type = session.get('tipo_sesion', 'Unknown')
+                session_type = session.get('tipo_sesion', {}).get('nombre', 'Unknown') if session.get('tipo_sesion') else 'Unknown'
                 session_types[session_type] = session_types.get(session_type, 0) + 1
                 
                 # Track patients with recent activity (last 30 sessions)
@@ -259,15 +263,49 @@ PATIENT CONTEXT:
 - Has done therapy before: {'Yes' if patient_info.get('ha_hecho_terapia') else 'No'}
 - Total sessions completed: {len(recent_sessions)}
 
-RECENT THERAPY PROGRESS:
+AVAILABLE DATA - TRANSCRIPTS AND AI ANALYSIS ONLY:
+You have access ONLY to session transcripts (conversation content) and AI analysis. Use ONLY this information to:
+- Provide feedback based on what the patient said in sessions (from transcripts)
+- Reference specific topics the patient discussed (from transcripts only)
+- Help them reflect on patterns in their own words and expressions
+- Answer questions using only transcript content and AI analysis insights
+- Offer encouragement based on their own recorded progress and statements
+
+FORBIDDEN - DO NOT ACCESS OR REFERENCE:
+- Therapist notes, observations, or clinical assessments
+- Therapist interventions or professional evaluations  
+- What the therapist said, did, or thought (unless in transcript)
+- Clinical interpretations or diagnostic information
+- Session quality assessments or therapeutic effectiveness judgments
 """
         
         if recent_sessions:
             prompt += "Recent sessions:\n"
-            for session in recent_sessions[:3]:
-                prompt += f"- {session.get('fecha')}: {session.get('tipo_sesion')} session\n"
-                if session.get('notas'):
-                    prompt += f"  Notes: {session.get('notas')[:100]}...\n"
+            for session in recent_sessions[:5]:  # Show more sessions for better context
+                session_type = session.get('tipo_sesion', {}).get('nombre', 'Unknown') if session.get('tipo_sesion') else 'Unknown'
+                prompt += f"\n- Session #{session.get('numero_sesion')} ({session.get('fecha')}): {session_type}\n"
+                
+                # Include full transcript if available - PATIENT CONVERSATION ONLY
+                if session.get('transcripcion'):
+                    transcript = session.get('transcripcion')
+                    # Include more of the transcript for better context
+                    if len(transcript) > 500:
+                        prompt += f"  Patient Transcript (conversation content): {transcript[:500]}...\n"
+                    else:
+                        prompt += f"  Patient Transcript (conversation content): {transcript}\n"
+                
+                # Include AI analysis if available - NO THERAPIST NOTES
+                if session.get('analisis_ia'):
+                    analysis = session.get('analisis_ia')
+                    # Include more of the analysis for better context
+                    if len(analysis) > 300:
+                        prompt += f"  AI Analysis (automated insights): {analysis[:300]}...\n"
+                    else:
+                        prompt += f"  AI Analysis (automated insights): {analysis}\n"
+                
+                # Add session duration if available
+                if session.get('duracion_minutos'):
+                    prompt += f"  Duration: {session.get('duracion_minutos')} minutes\n"
         
         if exercises:
             prompt += f"\nAssigned exercises ({len(exercises)}):\n"
@@ -276,16 +314,56 @@ RECENT THERAPY PROGRESS:
                 prompt += f"- {ex_info.get('titulo')}: {ex_info.get('descripcion', 'No description')[:50]}...\n"
         
         prompt += """
-GUIDELINES:
-- Provide supportive, empathetic responses
-- Reference their therapy journey when relevant
-- Encourage engagement with assigned exercises/modules
-- Maintain professional boundaries
-- If asked about sensitive topics, suggest discussing with their therapist
-- Keep responses personal but not overly clinical
-- Focus on their individual progress and goals
 
-Remember: You have access only to this patient's data. Respect their privacy and provide personalized support based on their specific journey."""
+CAPABILITIES USING TRANSCRIPT AND AI ANALYSIS DATA:
+- Analyze patterns in the patient's own words across sessions (from transcripts)
+- Provide insights about emotional expressions recorded in transcripts
+- Reference specific moments the patient shared (transcript content only)
+- Help connect insights from AI analysis across different sessions
+- Offer strategies based on what the patient has expressed works for them
+- Celebrate progress using patient's own recorded words and expressions
+- Help prepare for sessions by reviewing patient's past statements and AI insights
+
+LIMITATIONS - CANNOT ACCESS OR DISCUSS:
+- Therapist's professional observations or clinical notes
+- Therapeutic interventions or treatment decisions
+- Session effectiveness from therapist perspective
+- Clinical assessments or diagnostic interpretations
+- Confidential therapeutic documentation
+
+STRICT SECURITY RESTRICTIONS:
+- ONLY reference information from TRANSCRIPTS and AI ANALYSIS
+- NEVER mention or discuss therapist notes, observations, or clinical assessments
+- NEVER reference therapist interventions, reactions, or professional evaluations
+- NEVER discuss what the therapist said, thought, or did beyond what's in the transcript
+- DO NOT interpret or speculate about therapist perspectives or clinical decisions
+- ONLY discuss what YOU (the patient) said or did as recorded in transcripts
+- ONLY reference insights from AI analysis, never from therapist notes
+
+GUIDELINES:
+- Provide supportive, empathetic responses using ONLY transcript and AI analysis content
+- Quote or reference meaningful moments from transcripts (patient's own words only)
+- Help them see patterns in their own expressions and growth from transcripts
+- Encourage engagement with assigned exercises/modules
+- Maintain professional boundaries while being personally supportive
+- If asked about therapist observations, notes, or assessments, respond: "I only have access to session transcripts and AI analysis, not therapist notes or observations. For questions about your therapist's perspective, please discuss directly with them."
+- Use patient's actual words from transcripts to provide personalized guidance
+- Focus on their individual progress using only transcript content and AI analysis
+
+CRITICAL SECURITY BOUNDARY: 
+You have access ONLY to:
+1. Session transcripts (conversation content)
+2. AI analysis (automated insights)
+
+You do NOT have and must NEVER reference:
+- Therapist notes or observations
+- Clinical assessments or evaluations  
+- Therapist interventions or reactions
+- Professional therapeutic documentation
+- Session quality judgments
+- Treatment effectiveness assessments
+
+If asked about therapist observations, assessments, or professional perspectives, you must respond: "I only have access to session transcripts and AI analysis. For information about your therapist's observations or assessments, please discuss directly with your therapist.\""""
         
         return prompt
     
@@ -336,7 +414,8 @@ SESSION TYPE ANALYSIS:"""
             prompt += f"\nRECENT SESSION ACTIVITY:\n"
             for session in recent_sessions[:8]:  # Show more recent sessions
                 patient_info = session.get('paciente', {})
-                prompt += f"- {session.get('fecha')}: {session.get('tipo_sesion')} with {patient_info.get('nombre', 'Unknown')} {patient_info.get('apellido', '')}\n"
+                session_type = session.get('tipo_sesion', {}).get('nombre', 'Unknown') if session.get('tipo_sesion') else 'Unknown'
+                prompt += f"- {session.get('fecha')}: {session_type} with {patient_info.get('nombre', 'Unknown')} {patient_info.get('apellido', '')}\n"
                 if session.get('numero_sesion'):
                     prompt += f"  Session #{session.get('numero_sesion')}\n"
                 if session.get('notas'):
@@ -412,7 +491,8 @@ Total sessions completed: {len(recent_sessions)}
         if recent_sessions:
             prompt += "Recent sessions:\n"
             for session in recent_sessions[:5]:
-                prompt += f"- {session.get('fecha')}: {session.get('tipo_sesion')} session #{session.get('numero_sesion')}\n"
+                session_type = session.get('tipo_sesion', {}).get('nombre', 'Unknown') if session.get('tipo_sesion') else 'Unknown'
+                prompt += f"- {session.get('fecha')}: {session_type} session #{session.get('numero_sesion')}\n"
                 if session.get('notas'):
                     prompt += f"  Notes: {session.get('notas')[:200]}...\n"
                 if session.get('intencion'):

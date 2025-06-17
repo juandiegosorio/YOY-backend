@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends, Query, BackgroundTasks, File, UploadFile, Form
+from fastapi import APIRouter, HTTPException, Depends, Query, BackgroundTasks, File, UploadFile, Form, status
 from typing import List, Optional
 import os
 import tempfile
@@ -14,6 +14,7 @@ from models import (
 )
 from config import get_settings
 from supabase import Client
+from routers.auth import get_current_user
 
 router = APIRouter(
     prefix="/sesiones",
@@ -589,6 +590,74 @@ async def create_sesion(
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+# Helper function to get patient ID from user ID
+async def get_patient_id_from_user_id(user_id: str, supabase: Client) -> str:
+    """Get patient ID from user ID"""
+    try:
+        result = supabase.table("paciente").select("id").eq("user_id", user_id).execute()
+        if not result.data:
+            raise HTTPException(status_code=404, detail="Patient record not found for this user")
+        return result.data[0]['id']
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error finding patient record: {str(e)}")
+
+# Patient-specific session endpoints (MUST be before generic /{sesion_id} route)
+@router.get("/paciente/mis-sesiones", response_model=List[Sesion])
+async def get_patient_sessions(
+    supabase: Client = Depends(get_supabase_client),
+    current_user: dict = Depends(get_current_user)
+):
+    """Get all sessions for the current patient"""
+    
+    # Ensure only patients can access this endpoint
+    if current_user.get('role') != "paciente":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only patients can access their own sessions."
+        )
+    
+    try:
+        # Get patient ID from user ID
+        patient_id = await get_patient_id_from_user_id(current_user['id'], supabase)
+        
+        # Get all sessions for this patient, ordered by date (newest first)
+        response = supabase.table("sesion").select("*").eq("paciente_id", patient_id).order("fecha", desc=True).execute()
+        return response.data
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error retrieving patient sessions: {str(e)}")
+
+@router.get("/paciente/sesion/{sesion_id}", response_model=Sesion)
+async def get_patient_session_detail(
+    sesion_id: str,
+    supabase: Client = Depends(get_supabase_client),
+    current_user: dict = Depends(get_current_user)
+):
+    """Get detailed information for a specific session - only if it belongs to the current patient"""
+    
+    if current_user.get('role') != "paciente":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only patients can access their own sessions."
+        )
+    
+    try:
+        # Get patient ID from user ID
+        patient_id = await get_patient_id_from_user_id(current_user['id'], supabase)
+        
+        # Get session only if it belongs to this patient
+        response = supabase.table("sesion").select("*").eq("id", sesion_id).eq("paciente_id", patient_id).execute()
+        
+        if not response.data:
+            raise HTTPException(status_code=404, detail="Session not found or not accessible")
+            
+        return response.data[0]
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error retrieving session details: {str(e)}")
+
 @router.get("/", response_model=List[Sesion])
 async def read_sesiones(
     skip: int = 0, 
@@ -773,3 +842,4 @@ async def create_default_session_types(terapeuta_id: str, supabase: Client = Dep
         
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+

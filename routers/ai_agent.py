@@ -91,6 +91,113 @@ async def chat_with_agent(
             detail=f"Error processing chat request: {str(e)}"
         )
 
+@router.post("/patient-chat", response_model=ChatResponse)
+async def patient_chat_restricted(
+    request: ChatRequest,
+    current_user = Depends(get_current_user)
+):
+    """
+    Restricted chat endpoint specifically for patients
+    - Only allows patients to access their own data
+    - Excludes therapist notes and confidential information
+    - Acts as therapeutic assistant role
+    """
+    # Enforce patient-only access
+    if current_user.get('role') != "paciente":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This endpoint is only available for patients."
+        )
+    
+    if not agent:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI agent is not available. Please check OpenAI API configuration."
+        )
+    
+    try:
+        user_id = current_user.get('id')
+        
+        # Get patient ID from user ID
+        try:
+            patient_response = supabase.table("paciente").select("id").eq("user_id", user_id).execute()
+            if not patient_response.data:
+                raise HTTPException(status_code=404, detail="Patient record not found")
+            patient_id = patient_response.data[0]['id']
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Error finding patient record: {str(e)}")
+        
+        # Get patient's sessions (excluding therapist notes)
+        sessions_response = supabase.table("sesion").select(
+            "id, fecha, numero_sesion, transcripcion, analisis_ia, duracion_minutos"
+        ).eq("paciente_id", patient_id).execute()
+        
+        sessions = sessions_response.data if sessions_response.data else []
+        
+        # Get patient's assigned exercises
+        exercises_response = supabase.table("paciente_ejercicio").select(
+            "ejercicio_id, asignado_en"
+        ).eq("paciente_id", patient_id).execute()
+        
+        exercise_details = []
+        if exercises_response.data:
+            for assignment in exercises_response.data:
+                exercise_response = supabase.table("ejercicio").select(
+                    "id, titulo, descripcion, categoria"
+                ).eq("id", assignment['ejercicio_id']).execute()
+                if exercise_response.data:
+                    exercise_details.append(exercise_response.data[0])
+        
+        # Create restricted patient context
+        patient_context = {
+            "user_type": "patient",
+            "patient_id": patient_id,
+            "user_name": current_user.get("name", "Paciente"),
+            "sessions": [
+                {
+                    "numero_sesion": s.get("numero_sesion"),
+                    "fecha": s.get("fecha"),
+                    "transcripcion_disponible": bool(s.get("transcripcion")),
+                    "analisis_ia": s.get("analisis_ia"),
+                    "duracion_minutos": s.get("duracion_minutos")
+                }
+                for s in sessions
+            ],
+            "exercises": exercise_details,
+            "total_sessions": len(sessions),
+            "restrictions": [
+                "Only provide information about this specific patient",
+                "Never reveal therapist notes or confidential information", 
+                "Do not mention information about other patients or therapists",
+                "Maintain a supportive therapeutic assistant role",
+                "Do not provide medical diagnoses",
+                "Focus on emotional wellbeing and support",
+                "Do not answer questions about app development or technical details"
+            ]
+        }
+        
+        # Generate response using the agent with patient context
+        # The agent will automatically load patient context and use the patient system prompt
+        response = await agent.chat(
+            user_id=patient_id,  # Use patient_id instead of user_id for proper context loading
+            user_type=UserType.PATIENT,
+            query=request.message
+        )
+        
+        return ChatResponse(
+            response=response,
+            user_type="patient",
+            timestamp=str(datetime.utcnow())
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error processing patient chat request: {str(e)}"
+        )
+
 @router.get("/context")
 async def get_agent_context(current_user = Depends(get_current_user)):
     """

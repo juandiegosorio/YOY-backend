@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, Depends, status
-from typing import List
+from typing import List, Optional
+from pydantic import BaseModel
 from database import get_supabase_client
 from models import Paciente, PacienteCreate, UnifiedPatientCreate, PatientCreationResponse, UnifiedPatientDisplay
 from supabase import Client
@@ -584,3 +585,93 @@ async def delete_paciente(
     except Exception as e:
         print(f"Error deleting patient {paciente_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+# Patient Dashboard Models
+class PatientDashboardData(BaseModel):
+    # Patient personal information
+    id: str
+    nombre: str
+    apellido: str
+    email: str
+    
+    # Metrics
+    total_sesiones: int
+    total_tiempo_minutos: int
+    ejercicios_asignados: int
+    
+    # Dates
+    ultima_sesion: Optional[str] = None
+    proxima_cita: Optional[str] = None
+    fecha_ingreso: Optional[str] = None
+    
+    # Recent sessions preview (just basic info)
+    sesiones_recientes: List[dict] = []
+
+@router.get("/paciente/dashboard", response_model=PatientDashboardData)
+async def get_patient_dashboard(
+    supabase: Client = Depends(get_supabase_client),
+    current_user: dict = Depends(get_current_user)
+):
+    """Get dashboard data for the current patient"""
+    if current_user.get('role') != "paciente":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only patients can access their own dashboard."
+        )
+    
+    try:
+        # Get patient record from user ID
+        patient_response = supabase.table("paciente").select("*").eq("user_id", current_user['id']).execute()
+        if not patient_response.data:
+            raise HTTPException(status_code=404, detail="Patient record not found")
+        
+        patient_data = patient_response.data[0]
+        
+        # Get user data for personal information
+        user_response = supabase.table("users").select("name, email").eq("id", current_user['id']).execute()
+        if not user_response.data:
+            raise HTTPException(status_code=404, detail="User record not found")
+        
+        user_data = user_response.data[0]
+        
+        # Get assigned exercises count
+        exercises_response = supabase.table("paciente_ejercicio").select("ejercicio_id").eq("paciente_id", patient_data['id']).execute()
+        ejercicios_count = len(exercises_response.data) if exercises_response.data else 0
+        
+        # Get recent sessions (last 3)
+        sessions_response = supabase.table("sesion").select("id, fecha, numero_sesion, duracion_minutos").eq("paciente_id", patient_data['id']).order("fecha", desc=True).limit(3).execute()
+        
+        recent_sessions = []
+        if sessions_response.data:
+            for session in sessions_response.data:
+                recent_sessions.append({
+                    "id": session.get('id'),
+                    "fecha": session.get('fecha'),
+                    "numero_sesion": session.get('numero_sesion'),
+                    "duracion_minutos": session.get('duracion_minutos')
+                })
+        
+        # Split name into first and last name
+        name_parts = user_data['name'].split(' ', 1)
+        nombre = name_parts[0] if name_parts else ""
+        apellido = name_parts[1] if len(name_parts) > 1 else ""
+        
+        return PatientDashboardData(
+            id=patient_data['id'],
+            nombre=nombre,
+            apellido=apellido,
+            email=user_data['email'],
+            total_sesiones=patient_data.get('total_sesiones', 0),
+            total_tiempo_minutos=patient_data.get('total_tiempo_minutos', 0),
+            ejercicios_asignados=ejercicios_count,
+            ultima_sesion=patient_data.get('ultima_sesion'),
+            proxima_cita=patient_data.get('proxima_cita'),
+            fecha_ingreso=patient_data.get('fecha_ingreso'),
+            sesiones_recientes=recent_sessions
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error getting patient dashboard data: {e}")
+        raise HTTPException(status_code=500, detail=f"Error retrieving dashboard data: {str(e)}")
