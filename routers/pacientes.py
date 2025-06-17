@@ -88,15 +88,26 @@ async def create_unified_patient(
         # Hash the password before storing in database
         hashed_password = hash_password(temporary_password)
         
-        # Create user account for patient
+        # Create user account for patient (authentication only)
         user_data = {
             "email": patient_data.email,
             "name": f"{patient_data.nombre} {patient_data.apellido}",
             "role": "paciente",
             "contrasenia": hashed_password,  # Store hashed password securely
-            "google_id": None,
-            
-            # Patient personal information
+            "google_id": None
+        }
+        
+        user_response = supabase.table("users").insert(user_data).execute()
+        if not user_response.data or len(user_response.data) == 0:
+            raise HTTPException(status_code=500, detail="Failed to create user account for patient.")
+        
+        created_user = user_response.data[0]
+        
+        # Create patient record with all personal information
+        patient_record_data = {
+            "user_id": created_user['id'],
+            "nombre": patient_data.nombre,
+            "apellido": patient_data.apellido,
             "edad": patient_data.edad,
             "estado_civil": patient_data.estado_civil,
             "profesion_ocupacion": patient_data.profesion_ocupacion,
@@ -106,24 +117,13 @@ async def create_unified_patient(
             "ha_hecho_constelaciones": patient_data.ha_hecho_constelaciones,
             "propuesta_terapia": patient_data.propuesta_terapia,
             "tipo_servicio": patient_data.tipo_servicio,
-            "telefono_paciente": patient_data.telefono_paciente
-        }
-        
-        user_response = supabase.table("users").insert(user_data).execute()
-        if not user_response.data or len(user_response.data) == 0:
-            raise HTTPException(status_code=500, detail="Failed to create user account for patient.")
-        
-        created_user = user_response.data[0]
-        
-        # Create patient record
-        patient_record_data = {
-            "user_id": created_user['id'],
             "fecha_ingreso": patient_data.fecha_ingreso or datetime.now().date().isoformat(),
             "estado_terapia": patient_data.estado_terapia,
             "notas_terapeuticas": patient_data.notas_terapeuticas,
             "objetivos_terapia": patient_data.objetivos_terapia,
             "plan_tratamiento": patient_data.plan_tratamiento,
             "total_sesiones": 0,
+            "total_tiempo_minutos": 0,
             "ultima_sesion": None,
             "proxima_cita": None
         }
@@ -264,19 +264,19 @@ async def read_unified_patients(
                     user_id=user_data['id'],
                     email=user_data['email'],
                     
-                    # Personal information from users table
-                    nombre=user_data.get('name', '').split(' ')[0] if user_data.get('name') else '',
-                    apellido=' '.join(user_data.get('name', '').split(' ')[1:]) if user_data.get('name') and len(user_data.get('name', '').split(' ')) > 1 else '',
-                    edad=user_data.get('edad'),
-                    estado_civil=user_data.get('estado_civil'),
-                    profesion_ocupacion=user_data.get('profesion_ocupacion'),
-                    nivel_escolaridad=user_data.get('nivel_escolaridad'),
-                    ha_hecho_terapia=user_data.get('ha_hecho_terapia'),
-                    ha_hecho_psicodelicos=user_data.get('ha_hecho_psicodelicos'),
-                    ha_hecho_constelaciones=user_data.get('ha_hecho_constelaciones'),
-                    propuesta_terapia=user_data.get('propuesta_terapia'),
+                    # Personal information from paciente table
+                    nombre=patient_record.get('nombre', ''),
+                    apellido=patient_record.get('apellido', ''),
+                    edad=patient_record.get('edad'),
+                    estado_civil=patient_record.get('estado_civil'),
+                    profesion_ocupacion=patient_record.get('profesion_ocupacion'),
+                    nivel_escolaridad=patient_record.get('nivel_escolaridad'),
+                    ha_hecho_terapia=patient_record.get('ha_hecho_terapia'),
+                    ha_hecho_psicodelicos=patient_record.get('ha_hecho_psicodelicos'),
+                    ha_hecho_constelaciones=patient_record.get('ha_hecho_constelaciones'),
+                    propuesta_terapia=patient_record.get('propuesta_terapia'),
                     tipo_servicio=tipo_servicio,
-                    telefono_paciente=user_data.get('telefono_paciente'),
+                    telefono_paciente=None,  # Not used in current schema
                     
                     # Therapy-specific information from paciente table
                     fecha_ingreso=patient_record.get('fecha_ingreso'),
@@ -285,6 +285,7 @@ async def read_unified_patients(
                     objetivos_terapia=patient_record.get('objetivos_terapia'),
                     plan_tratamiento=patient_record.get('plan_tratamiento'),
                     total_sesiones=patient_record.get('total_sesiones', 0),
+                    total_tiempo_minutos=patient_record.get('total_tiempo_minutos', 0),
                     ultima_sesion=patient_record.get('ultima_sesion'),
                     proxima_cita=patient_record.get('proxima_cita')
                 )
@@ -342,12 +343,100 @@ async def read_pacientes(
         print(f"Error reading patients: {e}")
         raise HTTPException(status_code=500, detail=f"An error occurred while fetching patients: {str(e)}")
 
+@router.get("/unified/{paciente_id}", response_model=UnifiedPatientDisplay)
+async def read_unified_patient(
+    paciente_id: str,
+    supabase: Client = Depends(get_supabase_client),
+    current_user: dict = Depends(get_current_user)
+):
+    """Get unified patient data combining users and paciente tables for a single patient"""
+    if current_user.get('role') != "terapeuta":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access restricted."
+        )
+    
+    terapeuta_id_from_token = current_user.get('id')
+
+    try:
+        # Verify therapist has access to this patient via users_paciente table
+        relation_response = supabase.table("users_paciente").select("user_id").eq("user_id", terapeuta_id_from_token).eq("paciente_id", paciente_id).execute()
+        
+        if not relation_response.data:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to view this patient or patient not found."
+            )
+            
+        # Fetch patient record
+        patient_response = supabase.table("paciente").select("*").eq("id", paciente_id).single().execute()
+        
+        if not patient_response.data:
+            raise HTTPException(status_code=404, detail="Patient not found")
+            
+        patient_record = patient_response.data
+        
+        # Fetch corresponding user data
+        user_response = supabase.table("users").select("*").eq("id", patient_record['user_id']).single().execute()
+        
+        if not user_response.data:
+            raise HTTPException(status_code=404, detail="User data not found for patient")
+            
+        user_data = user_response.data
+        
+        # Derive service type from sessions
+        tipo_servicio = derive_service_types_from_sessions(supabase, patient_record['id'])
+        
+        # Combine data
+        unified_patient = UnifiedPatientDisplay(
+            # Patient record info
+            id=patient_record['id'],
+            fecha_creacion=patient_record['fecha_creacion'],
+            
+            # User info
+            user_id=user_data['id'],
+            email=user_data['email'],
+            
+            # Personal information from paciente table
+            nombre=patient_record.get('nombre', ''),
+            apellido=patient_record.get('apellido', ''),
+            edad=patient_record.get('edad'),
+            estado_civil=patient_record.get('estado_civil'),
+            profesion_ocupacion=patient_record.get('profesion_ocupacion'),
+            nivel_escolaridad=patient_record.get('nivel_escolaridad'),
+            ha_hecho_terapia=patient_record.get('ha_hecho_terapia'),
+            ha_hecho_psicodelicos=patient_record.get('ha_hecho_psicodelicos'),
+            ha_hecho_constelaciones=patient_record.get('ha_hecho_constelaciones'),
+            propuesta_terapia=patient_record.get('propuesta_terapia'),
+            tipo_servicio=tipo_servicio,
+            telefono_paciente=None,  # Not used in current schema
+            
+            # Therapy-specific information from paciente table
+            fecha_ingreso=patient_record.get('fecha_ingreso'),
+            estado_terapia=patient_record.get('estado_terapia'),
+            notas_terapeuticas=patient_record.get('notas_terapeuticas'),
+            objetivos_terapia=patient_record.get('objetivos_terapia'),
+            plan_tratamiento=patient_record.get('plan_tratamiento'),
+            total_sesiones=patient_record.get('total_sesiones', 0),
+            total_tiempo_minutos=patient_record.get('total_tiempo_minutos', 0),
+            ultima_sesion=patient_record.get('ultima_sesion'),
+            proxima_cita=patient_record.get('proxima_cita')
+        )
+        
+        return unified_patient
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error reading unified patient {paciente_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 @router.get("/{paciente_id}", response_model=Paciente)
 async def read_paciente(
     paciente_id: str, # Changed to str to match previous usage, ensure your DB uses UUID for paciente.id if it's a string
     supabase: Client = Depends(get_supabase_client),
     current_user: dict = Depends(get_current_user)
 ):
+    """Legacy endpoint - kept for backward compatibility"""
     if current_user.get('role') != "terapeuta":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

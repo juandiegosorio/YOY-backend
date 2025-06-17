@@ -113,6 +113,7 @@ class UnifiedPatientDisplay(BaseModel):
     objetivos_terapia: Optional[str] = None
     plan_tratamiento: Optional[str] = None
     total_sesiones: Optional[int] = 0
+    total_tiempo_minutos: Optional[int] = 0
     ultima_sesion: Optional[str] = None
     proxima_cita: Optional[str] = None
 
@@ -130,6 +131,7 @@ class SesionBase(BaseModel):
     transcripcion: Optional[str] = None
     num_voces: Optional[int] = 2  # Number of speakers in the video for transcription
     analisis_ia: Optional[str] = None  # AI-generated session analysis
+    duracion_minutos: Optional[int] = None  # Session duration in minutes
     
     # Dynamic fields for custom session types (stored as JSON)
     campos_datos: Optional[dict] = {}  # Dynamic data based on session type fields
