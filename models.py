@@ -193,9 +193,31 @@ class PacienteEjercicioCreate(PacienteEjercicioBase):
 
 class PacienteEjercicio(PacienteEjercicioBase):
     asignado_en: datetime
+    completado: Optional[bool] = False
+    fecha_completado: Optional[datetime] = None
+    notas_paciente: Optional[str] = None
 
     class Config:
         from_attributes = True
+
+# New models for completion tracking
+class ExerciseCompletionUpdate(BaseModel):
+    completado: bool
+    notas_paciente: Optional[str] = None
+
+class ModuleProgress(BaseModel):
+    modulo_id: int
+    modulo_titulo: str
+    total_ejercicios: int
+    ejercicios_completados: int
+    porcentaje_progreso: float
+    ejercicios: Optional[List[dict]] = None
+
+class PatientProgress(BaseModel):
+    total_ejercicios_asignados: int
+    total_ejercicios_completados: int
+    porcentaje_total: float
+    modulos_progreso: List[ModuleProgress]
 
 class PacienteModuloBase(BaseModel):
     paciente_id: str
