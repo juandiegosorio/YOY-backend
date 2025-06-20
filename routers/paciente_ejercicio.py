@@ -144,6 +144,7 @@ async def mark_exercise_completed(
             update_data["fecha_completado"] = datetime.now().isoformat()
         else:
             update_data["fecha_completado"] = None
+            update_data["notas_paciente"] = None  # Clear notes when uncompleting
 
         response = supabase.table("paciente_ejercicio").update(update_data).eq("paciente_id", paciente_id).eq("ejercicio_id", ejercicio_id).execute()
         
@@ -257,51 +258,20 @@ async def get_unified_patient_exercises(
         
         unified_exercises = []
         
-        # 1. Get individual exercises assigned directly to the patient
-        individual_exercises = supabase.table("paciente_ejercicio").select("""
-            *,
-            ejercicio:ejercicio_id (
-                id,
-                titulo,
-                descripcion,
-                categoria,
-                archivo_url,
-                fecha_creacion
-            )
-        """).eq("paciente_id", paciente_id).execute()
-        
-        # Add individual exercises to unified list
-        for exercise in individual_exercises.data:
-            if exercise.get("ejercicio"):
-                ex_data = exercise["ejercicio"]
-                unified_exercises.append({
-                    "id": ex_data["id"],
-                    "titulo": ex_data["titulo"],
-                    "descripcion": ex_data.get("descripcion"),
-                    "categoria": ex_data.get("categoria"),
-                    "archivo_url": ex_data.get("archivo_url"),
-                    "fecha_creacion": ex_data["fecha_creacion"],
-                    "asignado_en": exercise["asignado_en"],
-                    "completado": exercise.get("completado", False),
-                    "fecha_completado": exercise.get("fecha_completado"),
-                    "notas_paciente": exercise.get("notas_paciente"),
-                    "source": "individual",
-                    "moduleId": None,
-                    "moduleName": None,
-                    "moduleOrder": None
-                })
-        
-        # 2. Get exercises from assigned modules
-        # First get all modules assigned to the patient
+        # 1. Get all modules assigned to the patient
         assigned_modules = supabase.table("paciente_modulo").select("*").eq("paciente_id", paciente_id).execute()
         
+        # Get module details and exercises from assigned modules
+        module_exercise_ids = set()  # Track which exercises come from modules
         modules_dict = {}
+        
         if assigned_modules.data:
-            # Get module details separately
+            # Get module details
             module_ids = [mod["modulo_id"] for mod in assigned_modules.data]
             modules_response = supabase.table("modulo").select("id, titulo").in_("id", module_ids).execute()
             modules_dict = {mod["id"]: mod for mod in modules_response.data}
         
+        # 2. Add MODULE exercises first
         for module_assignment in assigned_modules.data:
             module_id = module_assignment["modulo_id"]
             module = modules_dict.get(module_id)
@@ -314,6 +284,7 @@ async def get_unified_patient_exercises(
             
             if module_exercises.data:
                 exercise_ids = [ex["ejercicio_id"] for ex in module_exercises.data]
+                module_exercise_ids.update(exercise_ids)  # Track these as module exercises
                 
                 # Get exercise details
                 exercises_response = supabase.table("ejercicio").select("*").in_("id", exercise_ids).execute()
@@ -330,9 +301,42 @@ async def get_unified_patient_exercises(
                     completion_info = completion_dict.get(exercise_id)
                     
                     if exercise:
-                        # Check if this exercise is already in the list (to avoid duplicates)
-                        existing_exercise = next((ex for ex in unified_exercises if ex["id"] == exercise["id"]), None)
-                        if not existing_exercise:
+                        unified_exercises.append({
+                            "id": exercise["id"],
+                            "titulo": exercise["titulo"],
+                            "descripcion": exercise.get("descripcion"),
+                            "categoria": exercise.get("categoria"),
+                            "archivo_url": exercise.get("archivo_url"),
+                            "fecha_creacion": exercise["fecha_creacion"],
+                            "asignado_en": completion_info.get("asignado_en") if completion_info else module_assignment["asignado_en"],
+                            "completado": completion_info.get("completado", False) if completion_info else False,
+                            "fecha_completado": completion_info.get("fecha_completado") if completion_info else None,
+                            "notas_paciente": completion_info.get("notas_paciente") if completion_info else None,
+                            "source": "module",
+                            "moduleId": module_id,
+                            "moduleName": module_name,
+                            "moduleOrder": module_ex.get("orden")
+                        })
+        
+        # 3. Add INDIVIDUAL exercises (those NOT in any assigned module)
+        individual_assignments = supabase.table("paciente_ejercicio").select("*").eq("paciente_id", paciente_id).execute()
+        
+        if individual_assignments.data:
+            # Filter out exercises that come from modules
+            individual_exercise_ids = [assignment["ejercicio_id"] for assignment in individual_assignments.data 
+                                      if assignment["ejercicio_id"] not in module_exercise_ids]
+            
+            if individual_exercise_ids:
+                # Get exercise details for individual exercises
+                exercises_response = supabase.table("ejercicio").select("*").in_("id", individual_exercise_ids).execute()
+                exercises_dict = {ex["id"]: ex for ex in exercises_response.data}
+                
+                # Add individual exercises
+                for assignment in individual_assignments.data:
+                    exercise_id = assignment["ejercicio_id"]
+                    if exercise_id not in module_exercise_ids:  # Only true individual exercises
+                        exercise = exercises_dict.get(exercise_id)
+                        if exercise:
                             unified_exercises.append({
                                 "id": exercise["id"],
                                 "titulo": exercise["titulo"],
@@ -340,14 +344,14 @@ async def get_unified_patient_exercises(
                                 "categoria": exercise.get("categoria"),
                                 "archivo_url": exercise.get("archivo_url"),
                                 "fecha_creacion": exercise["fecha_creacion"],
-                                "asignado_en": completion_info.get("asignado_en") if completion_info else module_assignment["asignado_en"],
-                                "completado": completion_info.get("completado", False) if completion_info else False,
-                                "fecha_completado": completion_info.get("fecha_completado") if completion_info else None,
-                                "notas_paciente": completion_info.get("notas_paciente") if completion_info else None,
-                                "source": "module",
-                                "moduleId": module_id,
-                                "moduleName": module_name,
-                                "moduleOrder": module_ex.get("orden")
+                                "asignado_en": assignment["asignado_en"],
+                                "completado": assignment.get("completado", False),
+                                "fecha_completado": assignment.get("fecha_completado"),
+                                "notas_paciente": assignment.get("notas_paciente"),
+                                "source": "individual",
+                                "moduleId": None,
+                                "moduleName": None,
+                                "moduleOrder": None
                             })
         
         # Sort by assignment date (newest first)
