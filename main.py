@@ -18,7 +18,8 @@ from routers import (
     auth,
     terapeuta,
     ai_agent,
-    tipo_sesion
+    tipo_sesion,
+    invitations
 )
 
 app = FastAPI(
@@ -59,6 +60,7 @@ app.include_router(paciente_ejercicio.router)
 app.include_router(paciente_modulo.router)
 app.include_router(modulo_ejercicio.router)
 app.include_router(ai_agent.router)
+app.include_router(invitations.router)
 
 @app.get("/")
 async def root():

@@ -28,14 +28,19 @@ def hash_password(password: str) -> str:
 def derive_service_types_from_sessions(supabase: Client, paciente_id: int) -> str:
     """Derive service types based on patient's session history"""
     try:
-        # Get all sessions for this patient
-        sessions_response = supabase.table("sesion").select("tipo_sesion").eq("paciente_id", paciente_id).execute()
+        # Get all sessions for this patient with session type info
+        sessions_response = supabase.table("sesion").select(
+            "tipo_sesion_id, tipo_sesion(nombre)"
+        ).eq("paciente_id", paciente_id).execute()
         
         if not sessions_response.data:
             return None  # No sessions, no service type
         
-        # Extract unique session types
-        session_types = set(session['tipo_sesion'] for session in sessions_response.data)
+        # Extract unique session type names
+        session_types = set()
+        for session in sessions_response.data:
+            if session.get('tipo_sesion') and session['tipo_sesion'].get('nombre'):
+                session_types.add(session['tipo_sesion']['nombre'])
         
         # Determine service type based on session types
         has_psicoterapia = 'psicoterapia' in session_types
@@ -54,8 +59,8 @@ def derive_service_types_from_sessions(supabase: Client, paciente_id: int) -> st
         print(f"Error deriving service types for patient {paciente_id}: {e}")
         return None
 
-@router.post("/unified", response_model=PatientCreationResponse)
-async def create_unified_patient(
+@router.post("/", response_model=PatientCreationResponse)
+async def create_paciente(
     patient_data: UnifiedPatientCreate, 
     supabase: Client = Depends(get_supabase_client), 
     current_user: dict = Depends(get_current_user)
@@ -158,57 +163,11 @@ async def create_unified_patient(
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Error creating unified patient: {e}")
-        raise HTTPException(status_code=400, detail=str(e))
-
-@router.post("/", response_model=Paciente)
-async def create_paciente(paciente: PacienteCreate, supabase: Client = Depends(get_supabase_client), current_user: dict = Depends(get_current_user)):
-    if current_user.get('role') != "terapeuta":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only therapists can create patients."
-        )
-    
-    terapeuta_id = current_user.get('id')
-    if not terapeuta_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Therapist ID not found in token."
-        )
-
-    try:
-        # Create patient
-        patient_data_to_insert = paciente.model_dump()
-        # Remove terapeuta_id from patient_data_to_insert if present, as it's not a direct column anymore
-        patient_data_to_insert.pop('terapeuta_id', None) 
-        # Remove tipo_servicio as it will be derived from sessions
-        patient_data_to_insert.pop('tipo_servicio', None)
-        
-        response = supabase.table("paciente").insert(patient_data_to_insert).execute()
-        if not response.data or len(response.data) == 0:
-            raise HTTPException(status_code=500, detail="Failed to create patient in database.")
-        
-        created_patient = response.data[0]
-        
-        # Create relationship in users_paciente table
-        relation_data = {"user_id": terapeuta_id, "paciente_id": created_patient['id']}
-        relation_response = supabase.table("users_paciente").insert(relation_data).execute()
-        
-        if not relation_response.data or len(relation_response.data) == 0:
-            # Optionally, delete the created patient if relation fails
-            supabase.table("paciente").delete().eq("id", created_patient['id']).execute()
-            raise HTTPException(status_code=500, detail="Failed to link patient to therapist.")
-            
-        # Set derived service type (will be None for new patients)
-        created_patient['tipo_servicio'] = derive_service_types_from_sessions(supabase, created_patient['id'])
-        
-        return created_patient
-    except Exception as e:
         print(f"Error creating patient: {e}")
         raise HTTPException(status_code=400, detail=str(e))
 
-@router.get("/unified", response_model=List[UnifiedPatientDisplay])
-async def read_unified_patients(
+@router.get("/", response_model=List[UnifiedPatientDisplay])
+async def read_pacientes(
     skip: int = 0, 
     limit: int = 100, 
     supabase: Client = Depends(get_supabase_client),
@@ -294,52 +253,6 @@ async def read_unified_patients(
                 unified_patients.append(unified_patient)
         
         return unified_patients
-    except Exception as e:
-        print(f"Error reading unified patients: {e}")
-        raise HTTPException(status_code=500, detail=f"An error occurred while fetching patients: {str(e)}")
-
-@router.get("/", response_model=List[Paciente])
-async def read_pacientes(
-    skip: int = 0, 
-    limit: int = 100, 
-    supabase: Client = Depends(get_supabase_client),
-    current_user: dict = Depends(get_current_user)
-):
-    """Legacy endpoint - kept for backward compatibility"""
-    if current_user.get('role') != "terapeuta":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only therapists can view the patient list."
-        )
-    
-    terapeuta_id = current_user.get('id')
-    if not terapeuta_id:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Therapist ID not found in token."
-        )
-
-    try:
-        # Fetch paciente_ids associated with the therapist from users_paciente table
-        user_paciente_response = supabase.table("users_paciente").select("paciente_id").eq("user_id", terapeuta_id).execute()
-        
-        if not user_paciente_response.data:
-            return [] # No patients found for this therapist
-
-        paciente_ids = [item['paciente_id'] for item in user_paciente_response.data]
-        
-        if not paciente_ids:
-            return []
-
-        # Fetch patient details for the retrieved paciente_ids
-        response = supabase.table("paciente").select("*").in_("id", paciente_ids).order("fecha_creacion", desc=True).range(skip, skip + limit - 1).execute()
-        
-        # Add derived service types for each patient
-        patients = response.data
-        for patient in patients:
-            patient['tipo_servicio'] = derive_service_types_from_sessions(supabase, patient['id'])
-        
-        return patients
     except Exception as e:
         print(f"Error reading patients: {e}")
         raise HTTPException(status_code=500, detail=f"An error occurred while fetching patients: {str(e)}")

@@ -12,6 +12,14 @@ class Settings(BaseSettings):
     google_client_id: str = os.getenv("GOOGLE_CLIENT_ID")
     elevenlabs_api_key: str = os.getenv("ELEVENLABS_API_KEY")
     openai_api_key: str = os.getenv("OPENAI_API_KEY")
+    
+    # Email settings for invitations
+    smtp_server: str = os.getenv("SMTP_SERVER", "smtp.gmail.com")
+    smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
+    smtp_username: str = os.getenv("SMTP_USERNAME", "")
+    smtp_password: str = os.getenv("SMTP_PASSWORD", "")
+    smtp_from_name: str = os.getenv("SMTP_FROM_NAME", "JOY Platform")
+    frontend_url: str = os.getenv("FRONTEND_URL", "http://localhost:5173")
 
     class Config:
         env_file = ".env"

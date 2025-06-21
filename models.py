@@ -1,7 +1,9 @@
 from pydantic import BaseModel, EmailStr, validator
 from typing import Optional, List, Literal
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
+import secrets
+import string
 
 # Session types are now dynamic from the database
 # Legacy enum kept for backward compatibility
@@ -416,3 +418,50 @@ class MensajeIA(MensajeIABase):
 
 class ConversacionIAConMensajes(ConversacionIA):
     mensajes: List[MensajeIA] = [] 
+
+class InvitationBase(BaseModel):
+    email: EmailStr
+
+class InvitationCreate(InvitationBase):
+    pass
+
+class Invitation(InvitationBase):
+    id: str
+    invitation_token: str
+    status: str
+    created_at: datetime
+    expires_at: datetime
+    used_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+class InvitationResponse(BaseModel):
+    id: str
+    email: str
+    status: str
+    created_at: datetime
+    expires_at: datetime
+    message: str
+
+class InvitedPatientRegistration(BaseModel):
+    invitation_token: str
+    # Patient personal information
+    nombre: str
+    apellido: str
+    edad: Optional[int] = None
+    estado_civil: Optional[str] = None
+    profesion_ocupacion: Optional[str] = None
+    nivel_escolaridad: Optional[str] = None
+    ha_hecho_terapia: Optional[bool] = None
+    ha_hecho_psicodelicos: Optional[bool] = None
+    ha_hecho_constelaciones: Optional[bool] = None
+    propuesta_terapia: Optional[str] = None
+    tipo_servicio: Optional[str] = None
+    # Password for account
+    password: str
+
+class ValidateInvitationResponse(BaseModel):
+    valid: bool
+    email: str
+    therapist_name: str 
