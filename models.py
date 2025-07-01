@@ -128,7 +128,7 @@ class SesionBase(BaseModel):
     paciente_id: str
     terapeuta_id: str
     fecha: str
-    numero_sesion: int
+    numero_sesion: Optional[int] = None  # Now optional - assigned by database
     video_url: Optional[str] = None
     transcripcion: Optional[str] = None
     num_voces: Optional[int] = 2  # Number of speakers in the video for transcription
@@ -465,3 +465,113 @@ class ValidateInvitationResponse(BaseModel):
     valid: bool
     email: str
     therapist_name: str 
+
+# ======================================
+# SESSION DRAFT MODELS (Asynchronous Processing)
+# ======================================
+
+class DatosSesionBorrador(BaseModel):
+    """Data model for the datos_sesion JSONB field in sesion_borrador_temporal"""
+    titulo: str
+    descripcion: Optional[str] = ""
+    tipo_sesion_id: str
+    fecha: str
+    numero_sesion: Optional[int] = None  # Now optional - assigned by database
+    num_voces: Optional[int] = 2
+    notas: Optional[str] = ""
+    temas_importantes: Optional[str] = ""
+    intencion: Optional[str] = ""
+    observaciones: Optional[str] = ""
+    campos_datos: Optional[dict] = {}
+
+class ArchivoVideoInfo(BaseModel):
+    """Model for video file information in session drafts - updated for resumable uploads"""
+    video_url: Optional[str] = None
+    upload_progress: Optional[int] = 0
+    upload_url: Optional[str] = None  # Resumable upload URL
+    total_bytes: Optional[int] = None
+    uploaded_bytes: Optional[int] = 0
+    estado_upload: Optional[str] = "borrador"  # 'iniciando', 'subiendo', 'completado', 'fallido'
+    file_id: Optional[str] = None
+    file_name: Optional[str] = None
+
+class SesionBorradorCreate(BaseModel):
+    """Model for creating a new session draft"""
+    paciente_id: str
+    datos_sesion: DatosSesionBorrador
+    archivo_video_info: Optional[ArchivoVideoInfo] = None
+
+class SesionBorradorUpdate(BaseModel):
+    """Model for updating an existing session draft"""
+    datos_sesion: DatosSesionBorrador
+    archivo_video_info: Optional[ArchivoVideoInfo] = None
+
+class SesionBorradorResponse(BaseModel):
+    """Response model for session draft operations"""
+    id: str
+    terapeuta_id: str
+    paciente_id: str
+    datos_sesion: dict
+    archivo_video_info: Optional[dict] = None
+    estado: str
+    progreso_general: int
+    trabajo_actual: Optional[str] = None
+    mensaje_error: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+    expires_at: datetime
+    
+    # Flattened fields for easier frontend access
+    titulo: Optional[str] = None
+    descripcion: Optional[str] = None
+    tipo_sesion_id: Optional[str] = None
+    fecha: Optional[str] = None
+    numero_sesion: Optional[int] = None
+    num_voces: Optional[int] = None
+    notas: Optional[str] = None
+    temas_importantes: Optional[str] = None
+    intencion: Optional[str] = None
+    observaciones: Optional[str] = None
+    campos_datos: Optional[dict] = None
+
+    class Config:
+        from_attributes = True
+
+class ProgresoResponse(BaseModel):
+    """Response model for draft progress polling"""
+    draft_id: str
+    estado: str
+    progreso: int
+    mensaje_error: Optional[str] = None
+    trabajo_actual: Optional[str] = None
+    archivo_video_info: Optional[dict] = None  # Video upload information
+    
+    # Include draft data for convenience
+    titulo: Optional[str] = None
+    descripcion: Optional[str] = None
+    tipo_sesion_id: Optional[str] = None
+    fecha: Optional[str] = None
+    numero_sesion: Optional[int] = None
+    num_voces: Optional[int] = None
+    notas: Optional[str] = None
+    temas_importantes: Optional[str] = None
+    intencion: Optional[str] = None
+    observaciones: Optional[str] = None
+    campos_datos: Optional[dict] = None
+    created_at: Optional[datetime] = None
+
+class BorradorListResponse(BaseModel):
+    """Response model for listing drafts"""
+    borradores: List[ProgresoResponse]
+    total: int
+
+# State enums for better type safety
+class EstadoBorradorSesion(str, Enum):
+    borrador = "borrador"
+    procesando = "procesando"
+    subiendo_video = "subiendo_video"
+    transcribiendo = "transcribiendo"
+    guardando = "guardando"
+    completado = "completado"
+    fallido = "fallido"
+    cancelado = "cancelado" 
