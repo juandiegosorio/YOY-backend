@@ -23,7 +23,7 @@ class ChatResponse(BaseModel):
 
 class SessionAnalysisRequest(BaseModel):
     tipo_sesion: str
-    numero_sesion: int
+    numero_sesion: Optional[int] = None
     fecha: str
     transcripcion: str
     notas: Optional[str] = None

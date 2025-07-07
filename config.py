@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     # Add the missing encryption_key field
     encryption_key: str = os.getenv("ENCRYPTION_KEY", "")
     
+    # Upload settings
+    upload_temp_dir: str = "temp_uploads"
+    
     # Email settings for invitations
     smtp_server: str = os.getenv("SMTP_SERVER", "smtp.gmail.com")
     smtp_port: int = int(os.getenv("SMTP_PORT", "587"))

@@ -494,6 +494,10 @@ class ArchivoVideoInfo(BaseModel):
     estado_upload: Optional[str] = "borrador"  # 'iniciando', 'subiendo', 'completado', 'fallido'
     file_id: Optional[str] = None
     file_name: Optional[str] = None
+    # New fields for transcript and analysis
+    transcript: Optional[str] = None  # Generated transcript
+    script_text: Optional[str] = None  # Formatted script with speaker diarization
+    analisis_ia: Optional[str] = None  # AI-generated analysis
 
 class SesionBorradorCreate(BaseModel):
     """Model for creating a new session draft"""

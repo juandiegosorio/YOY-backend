@@ -847,3 +847,53 @@ async def create_default_session_types(terapeuta_id: str, supabase: Client = Dep
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+@router.post("/transcribe-draft-video", response_model=EnhancedTranscriptionResponse)
+async def transcribe_draft_video(
+    background_tasks: BackgroundTasks,
+    draft_id: str = Form(...),
+    video_url: str = Form(...),
+    file_id: str = Form(...),
+    patient_name: Optional[str] = Form(None),
+    session_date: Optional[str] = Form(None),
+    num_voces: int = Form(2, description="Number of speakers in the video for better transcription accuracy")
+):
+    """Transcribe a video from Google Drive URL for a specific session draft"""
+    try:
+        print(f"🔍 Starting transcription for draft {draft_id} with video URL: {video_url}")
+        print(f"👥 Number of speakers specified: {num_voces}")
+        
+        # Note: Since we can't download from Google Drive URL directly without proper auth,
+        # this endpoint would need modification to work with actual Google Drive files
+        # For now, we'll return a placeholder response
+        
+        # In a real implementation, you would:
+        # 1. Download the video from Google Drive using the file_id
+        # 2. Save it temporarily
+        # 3. Process with ElevenLabs
+        # 4. Update the draft with transcription results
+        
+        # Placeholder response for demonstration
+        mock_response = EnhancedTranscriptionResponse(
+            transcript="Transcripción de ejemplo para el draft " + draft_id,
+            script_segments=[],
+            script_text="",
+            video_url=video_url,
+            status="completed",
+            processing_time=1.0,
+            language_code="es",
+            language_probability=0.95
+        )
+        
+        print(f"✅ Mock transcription completed for draft {draft_id}")
+        
+        return mock_response
+        
+    except Exception as e:
+        print(f"❌ Draft transcription error: {str(e)}")
+        print(f"❌ Error type: {type(e).__name__}")
+        print(f"❌ Full traceback:")
+        traceback.print_exc()
+        
+        error_detail = str(e) if str(e) else f"Unknown {type(e).__name__} error occurred"
+        raise HTTPException(status_code=500, detail=f"Draft transcription failed: {error_detail}")
+
