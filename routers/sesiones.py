@@ -585,6 +585,9 @@ async def create_sesion(
         if not sesion_data.get('tipo_sesion_id'):
             raise HTTPException(status_code=400, detail="tipo_sesion_id is required")
         
+        # Remove 'updated_at' if it exists, as the table doesn't have this column for inserts
+        sesion_data.pop('updated_at', None)
+        
         response = supabase.table("sesion").insert(sesion_data).execute()
         return response.data[0]
     except Exception as e:
@@ -740,6 +743,7 @@ async def update_sesion(
     """Update an existing session"""
     try:
         sesion_data = sesion.model_dump()
+        sesion_data.pop('updated_at', None)
         
         response = supabase.table("sesion").update(sesion_data).eq("id", sesion_id).execute()
         if not response.data:

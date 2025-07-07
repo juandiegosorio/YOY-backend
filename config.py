@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     elevenlabs_api_key: str = os.getenv("ELEVENLABS_API_KEY")
     openai_api_key: str = os.getenv("OPENAI_API_KEY")
     
+    # Add the missing encryption_key field
+    encryption_key: str = os.getenv("ENCRYPTION_KEY", "")
+    
     # Email settings for invitations
     smtp_server: str = os.getenv("SMTP_SERVER", "smtp.gmail.com")
     smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
