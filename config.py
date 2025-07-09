@@ -26,6 +26,13 @@ class Settings(BaseSettings):
     smtp_password: str = os.getenv("SMTP_PASSWORD", "")
     smtp_from_name: str = os.getenv("SMTP_FROM_NAME", "JOY Platform")
     frontend_url: str = os.getenv("FRONTEND_URL", "http://localhost:5173")
+    
+    # AWS S3 settings
+    aws_access_key_id: str = os.getenv("AWS_ACCESS_KEY_ID", "")
+    aws_secret_access_key: str = os.getenv("AWS_SECRET_ACCESS_KEY", "")
+    aws_region: str = os.getenv("AWS_REGION", "us-east-1")
+    s3_bucket_name: str = os.getenv("S3_BUCKET_NAME", "")
+    s3_presigned_url_expiration: int = int(os.getenv("S3_PRESIGNED_URL_EXPIRATION", "3600"))
 
     class Config:
         env_file = ".env"

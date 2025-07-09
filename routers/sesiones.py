@@ -5,6 +5,7 @@ import tempfile
 import time
 import traceback
 import asyncio
+import requests
 from elevenlabs.client import ElevenLabs
 from database import get_supabase_client
 from models import (
@@ -15,6 +16,7 @@ from models import (
 from config import get_settings
 from supabase import Client
 from routers.auth import get_current_user
+from routers.aws_bucket import get_s3_client
 
 router = APIRouter(
     prefix="/sesiones",
@@ -224,6 +226,50 @@ def cleanup_temp_file(file_path: str):
             print(f"✅ Cleaned up temp file: {file_path}")
     except Exception as e:
         print(f"❌ Failed to cleanup temp file {file_path}: {str(e)}")
+
+async def download_video_from_s3(s3_file_key: str, current_user: dict) -> str:
+    """Download video from S3 and return temporary file path"""
+    try:
+        settings = get_settings()
+        
+        if not settings.s3_bucket_name:
+            raise HTTPException(status_code=500, detail="S3 bucket name not configured. Please set S3_BUCKET_NAME environment variable")
+        
+        if not settings.aws_access_key_id or not settings.aws_secret_access_key:
+            raise HTTPException(status_code=500, detail="AWS credentials not configured. Please set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY environment variables")
+        
+        s3_client = get_s3_client()
+        
+        # Generate presigned download URL
+        download_url = s3_client.generate_presigned_url(
+            'get_object',
+            Params={'Bucket': settings.s3_bucket_name, 'Key': s3_file_key},
+            ExpiresIn=3600  # 1 hour
+        )
+        
+        print(f"📥 Downloading video from S3: {s3_file_key}")
+        
+        # Create temporary file
+        temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.mp4')
+        temp_file_path = temp_file.name
+        temp_file.close()
+        
+        # Download file from S3
+        response = requests.get(download_url, stream=True)
+        response.raise_for_status()
+        
+        with open(temp_file_path, 'wb') as f:
+            for chunk in response.iter_content(chunk_size=8192):
+                f.write(chunk)
+        
+        file_size = os.path.getsize(temp_file_path)
+        print(f"✅ Downloaded video from S3, size: {file_size} bytes")
+        
+        return temp_file_path
+        
+    except Exception as e:
+        print(f"❌ S3 download error: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to download video from S3: {str(e)}")
 
 @router.post("/upload-and-transcribe", response_model=VideoUploadResponse)
 async def upload_and_transcribe_video(
@@ -464,16 +510,34 @@ async def transcribe_file_with_drive_url(
 async def transcribe_file_with_drive_url_enhanced(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
-    drive_url: str = Form(...),
-    drive_file_id: str = Form(...),
+    drive_url: Optional[str] = Form(None),
+    drive_file_id: Optional[str] = Form(None),
+    s3_url: Optional[str] = Form(None),
+    s3_file_key: Optional[str] = Form(None),
     patient_name: Optional[str] = Form(None),
     session_date: Optional[str] = Form(None),
     num_voces: int = Form(2, description="Number of speakers in the video for better transcription accuracy")
 ):
-    """Transcribe an uploaded video file and return enhanced transcript with diarization and script format"""
+    """Transcribe an uploaded video file and return enhanced transcript with diarization and script format - supports both Google Drive and S3"""
     temp_file_path = None
     try:
-        print(f"🔍 Starting enhanced transcription for file with Google Drive URL: {drive_url}")
+        # Determine the source (Google Drive or S3)
+        video_url = None
+        video_identifier = None
+        
+        if s3_url and s3_file_key:
+            video_url = s3_url
+            video_identifier = s3_file_key
+            print(f"🔍 Starting enhanced transcription for file with S3 URL: {s3_url}")
+            print(f"🔑 S3 File Key: {s3_file_key}")
+        elif drive_url and drive_file_id:
+            video_url = drive_url
+            video_identifier = drive_file_id
+            print(f"🔍 Starting enhanced transcription for file with legacy Google Drive URL: {drive_url}")
+            print(f"🆔 Google Drive File ID: {drive_file_id}")
+        else:
+            raise HTTPException(status_code=400, detail="S3 parameters required (Google Drive support is legacy)")
+        
         print(f"👥 Number of speakers specified: {num_voces}")
         settings = get_settings()
         
@@ -499,8 +563,8 @@ async def transcribe_file_with_drive_url_enhanced(
         file_size = os.path.getsize(temp_file_path)
         print(f"✅ File saved, size: {file_size} bytes")
         print(f"📋 Patient: {patient_name}, Session Date: {session_date}")
-        print(f"🔗 Google Drive URL: {drive_url}")
-        print(f"🆔 Google Drive File ID: {drive_file_id}")
+        print(f"🔗 Video URL: {video_url}")
+        print(f"🆔 Video Identifier: {video_identifier}")
         
         # Transcribe with ElevenLabs (full response)
         print(f"🎤 Starting enhanced transcription with ElevenLabs (num_speakers={num_voces})...")
@@ -524,7 +588,7 @@ async def transcribe_file_with_drive_url_enhanced(
             transcript=elevenlabs_response.text,
             script_segments=script_segments,
             script_text=script_text,
-            video_url=drive_url,  # Return the original Google Drive URL
+            video_url=video_url,  # Return the original video URL (S3 or Google Drive)
             status="completed",
             processing_time=processing_time,
             language_code=elevenlabs_response.language_code,
@@ -543,6 +607,79 @@ async def transcribe_file_with_drive_url_enhanced(
         
         error_detail = str(e) if str(e) else f"Unknown {type(e).__name__} error occurred"
         raise HTTPException(status_code=500, detail=f"Enhanced transcription failed: {error_detail}")
+
+@router.post("/transcribe-from-s3", response_model=EnhancedTranscriptionResponse)
+async def transcribe_video_from_s3(
+    background_tasks: BackgroundTasks,
+    s3_file_key: str = Form(...),
+    s3_url: str = Form(...),
+    patient_name: Optional[str] = Form(None),
+    session_date: Optional[str] = Form(None),
+    num_voces: int = Form(2, description="Number of speakers in the video for better transcription accuracy"),
+    current_user: dict = Depends(get_current_user)
+):
+    """Transcribe a video stored in S3 - downloads from S3 and processes with ElevenLabs"""
+    temp_file_path = None
+    try:
+        print(f"🔍 Starting S3 transcription for file: {s3_file_key}")
+        print(f"👥 Number of speakers specified: {num_voces}")
+        settings = get_settings()
+        
+        if not settings.elevenlabs_api_key:
+            raise HTTPException(status_code=500, detail="ElevenLabs API key not configured")
+        
+        # Download video from S3
+        print(f"📥 Downloading video from S3...")
+        start_time = time.time()
+        temp_file_path = await download_video_from_s3(s3_file_key, current_user)
+        download_time = time.time() - start_time
+        print(f"✅ Video downloaded in {download_time:.2f} seconds")
+        
+        print(f"📋 Patient: {patient_name}, Session Date: {session_date}")
+        print(f"🔗 S3 URL: {s3_url}")
+        print(f"🔑 S3 File Key: {s3_file_key}")
+        
+        # Transcribe with ElevenLabs (full response)
+        print(f"🎤 Starting enhanced transcription with ElevenLabs (num_speakers={num_voces})...")
+        transcription_start = time.time()
+        elevenlabs_response = transcribe_video_with_elevenlabs_full(temp_file_path, settings.elevenlabs_api_key, num_voces)
+        
+        # Format as script with speaker diarization
+        print("📝 Formatting transcript as script...")
+        script_segments = format_transcript_as_script(elevenlabs_response)
+        
+        # Convert script segments to formatted text for database storage
+        script_text = format_script_segments_as_text(script_segments)
+        
+        processing_time = time.time() - start_time
+        print(f"✅ Complete transcription workflow completed in {processing_time:.2f} seconds")
+        
+        # Schedule cleanup
+        background_tasks.add_task(cleanup_temp_file, temp_file_path)
+        
+        return EnhancedTranscriptionResponse(
+            transcript=elevenlabs_response.text,
+            script_segments=script_segments,
+            script_text=script_text,
+            video_url=s3_url,  # Return the S3 URL
+            status="completed",
+            processing_time=processing_time,
+            language_code=elevenlabs_response.language_code,
+            language_probability=elevenlabs_response.language_probability
+        )
+        
+    except Exception as e:
+        print(f"❌ S3 transcription error: {str(e)}")
+        print(f"❌ Error type: {type(e).__name__}")
+        print(f"❌ Full traceback:")
+        traceback.print_exc()
+        
+        # Cleanup temp file if it exists
+        if temp_file_path:
+            background_tasks.add_task(cleanup_temp_file, temp_file_path)
+        
+        error_detail = str(e) if str(e) else f"Unknown {type(e).__name__} error occurred"
+        raise HTTPException(status_code=500, detail=f"S3 transcription failed: {error_detail}")
 
 @router.post("/create-with-speakers", response_model=Sesion)
 async def create_sesion_with_speakers(

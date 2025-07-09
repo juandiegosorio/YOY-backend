@@ -20,7 +20,8 @@ from routers import (
     ai_agent,
     tipo_sesion,
     invitations,
-    sesion_asincrona
+    sesion_asincrona,
+    aws_bucket
 )
 
 app = FastAPI(
@@ -29,7 +30,7 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Configure CORS - Updated for ngrok
+# Configure CORS - Updated for ngrok and S3
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -41,6 +42,7 @@ app.add_middleware(
         "https://*.ngrok-free.app",  # ngrok domains
         "https://*.ngrok.app",       # ngrok domains
         "https://*.ngrok.io",        # ngrok legacy domains
+        "https://*.amazonaws.com",   # S3 endpoints
     ],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
@@ -63,6 +65,7 @@ app.include_router(modulo_ejercicio.router)
 app.include_router(ai_agent.router)
 app.include_router(invitations.router)
 app.include_router(sesion_asincrona.router)
+app.include_router(aws_bucket.router)
 
 @app.get("/")
 async def root():

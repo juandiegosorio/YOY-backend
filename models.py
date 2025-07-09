@@ -344,7 +344,7 @@ class FileTranscriptionRequest(BaseModel):
 
 class TranscribeWithDriveUrlResponse(BaseModel):
     transcript: str
-    video_url: str  # The Google Drive URL passed from frontend
+    video_url: str  # The S3 URL passed from frontend
     status: str
     processing_time: Optional[float] = None
 

@@ -1,0 +1,580 @@
+from fastapi import APIRouter, HTTPException, Depends, Query, status, UploadFile, Form
+from pydantic import BaseModel, Field
+from typing import Optional, List
+import boto3
+from botocore.exceptions import ClientError, NoCredentialsError
+from config import get_settings
+from routers.auth import get_current_user
+from datetime import datetime, timedelta
+import uuid
+import mimetypes
+import os
+
+router = APIRouter(prefix="/aws-s3", tags=["AWS S3"])
+
+# SECURITY STRUCTURE:
+# - All files are organized by user ID: users/{user_id}/{role}/{optional_subfolder}/
+# - Patients can only access/delete their own files (users/{their_id}/...)
+# - Therapists can access/delete any file in the bucket
+# - All endpoints require authentication
+# - Upload URLs automatically include user-specific path for security
+
+# Pydantic models
+class PresignedUrlRequest(BaseModel):
+    file_name: str = Field(..., description="Name of the file to upload")
+    content_type: Optional[str] = Field(None, description="MIME type of the file")
+    folder: Optional[str] = Field(None, description="Folder path in bucket (optional)")
+    custom_path: Optional[str] = Field(None, description="Custom full path override (for therapist/patient structure)")
+    expiration: Optional[int] = Field(3600, description="URL expiration time in seconds (default: 1 hour)")
+
+class PresignedUrlResponse(BaseModel):
+    upload_url: str
+    file_key: str
+    bucket_name: str
+    expires_at: datetime
+
+class DownloadUrlRequest(BaseModel):
+    file_key: str = Field(..., description="S3 object key")
+    expiration: Optional[int] = Field(3600, description="URL expiration time in seconds (default: 1 hour)")
+
+class DownloadUrlResponse(BaseModel):
+    download_url: str
+    file_key: str
+    expires_at: datetime
+
+class S3Object(BaseModel):
+    key: str
+    size: int
+    last_modified: datetime
+    etag: str
+
+class BucketContentsResponse(BaseModel):
+    objects: List[S3Object]
+    prefix: Optional[str] = None
+    total_count: int
+
+class DeleteObjectRequest(BaseModel):
+    file_key: str = Field(..., description="S3 object key to delete")
+
+class DeleteObjectResponse(BaseModel):
+    success: bool
+    message: str
+    file_key: str
+
+# Helper functions
+def get_s3_client():
+    """Create and return S3 client"""
+    settings = get_settings()
+    
+    if not settings.aws_access_key_id or not settings.aws_secret_access_key:
+        raise HTTPException(
+            status_code=500,
+            detail="AWS credentials not configured"
+        )
+    
+    try:
+        s3_client = boto3.client(
+            's3',
+            aws_access_key_id=settings.aws_access_key_id,
+            aws_secret_access_key=settings.aws_secret_access_key,
+            region_name=settings.aws_region
+        )
+        return s3_client
+    except NoCredentialsError:
+        raise HTTPException(
+            status_code=500,
+            detail="Invalid AWS credentials"
+        )
+
+def generate_unique_key(file_name: str, folder: Optional[str] = None) -> str:
+    """Generate a unique S3 key for the file"""
+    # Extract file extension
+    file_extension = os.path.splitext(file_name)[1]
+    
+    # Generate unique filename
+    unique_name = f"{uuid.uuid4()}{file_extension}"
+    
+    # Add folder prefix if provided
+    if folder:
+        folder = folder.strip("/")  # Remove leading/trailing slashes
+        return f"{folder}/{unique_name}"
+    
+    return unique_name
+
+def get_content_type(file_name: str, provided_content_type: Optional[str] = None) -> str:
+    """Get content type for file"""
+    if provided_content_type:
+        return provided_content_type
+    
+    # Try to guess from file extension
+    content_type, _ = mimetypes.guess_type(file_name)
+    return content_type or "application/octet-stream"
+
+def check_file_access_permission(file_key: str, user_id: str, user_role: str, operation: str = "access") -> bool:
+    """
+    Check if user has permission to access/delete a file
+    
+    Args:
+        file_key: S3 object key
+        user_id: Current user ID
+        user_role: Current user role (terapeuta/paciente)
+        operation: Type of operation (access/delete)
+    
+    Returns:
+        True if user has permission, False otherwise
+    """
+    # Therapists can access/delete any file
+    if user_role == "terapeuta":
+        return True
+    
+    # Patients can only access/delete their own files
+    expected_user_path = f"users/{user_id}/"
+    return file_key.startswith(expected_user_path)
+
+# API Routes
+@router.post("/presigned-upload-url", response_model=PresignedUrlResponse)
+async def generate_presigned_upload_url(
+    request: PresignedUrlRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Generate a presigned URL for uploading a file to S3
+    Files are automatically organized by user ID for security
+    """
+    try:
+        settings = get_settings()
+        s3_client = get_s3_client()
+        
+        if not settings.s3_bucket_name:
+            raise HTTPException(
+                status_code=500,
+                detail="S3 bucket name not configured"
+            )
+        
+        # Determine folder path - allow custom path for therapist/patient structure
+        if request.custom_path:
+            # For custom paths (like therapist/patient/filename), use as-is but validate user access
+            user_role = current_user.get('role')
+            if user_role != "terapeuta":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only therapists can use custom paths"
+                )
+            file_key = generate_unique_key(request.file_name, request.custom_path.strip('/'))
+        else:
+            # Create user-specific folder path for security (existing behavior)
+            user_id = current_user.get('id')
+            user_role = current_user.get('role', 'unknown')
+            
+            # Build secure folder path: users/{user_id}/{role}/{optional_subfolder}
+            user_folder = f"users/{user_id}/{user_role}"
+            if request.folder:
+                user_folder = f"{user_folder}/{request.folder.strip('/')}"
+            
+            # Generate unique key with user-specific path
+            file_key = generate_unique_key(request.file_name, user_folder)
+        
+        # Get content type
+        content_type = get_content_type(request.file_name, request.content_type)
+        
+        # Generate presigned URL
+        presigned_url = s3_client.generate_presigned_url(
+            'put_object',
+            Params={
+                'Bucket': settings.s3_bucket_name,
+                'Key': file_key,
+                'ContentType': content_type
+            },
+            ExpiresIn=request.expiration
+        )
+        
+        expires_at = datetime.utcnow() + timedelta(seconds=request.expiration)
+        
+        return PresignedUrlResponse(
+            upload_url=presigned_url,
+            file_key=file_key,
+            bucket_name=settings.s3_bucket_name,
+            expires_at=expires_at
+        )
+        
+    except ClientError as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"AWS S3 error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unexpected error: {str(e)}"
+        )
+
+@router.post("/presigned-download-url", response_model=DownloadUrlResponse)
+async def generate_presigned_download_url(
+    request: DownloadUrlRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Generate a presigned URL for downloading a file from S3
+    Users can only download their own files or files shared with them
+    """
+    try:
+        settings = get_settings()
+        s3_client = get_s3_client()
+        
+        if not settings.s3_bucket_name:
+            raise HTTPException(
+                status_code=500,
+                detail="S3 bucket name not configured"
+            )
+        
+        # Security check: Users can only access their own files
+        user_id = current_user.get('id')
+        user_role = current_user.get('role')
+        
+        # Check if user has permission to access this file
+        if not check_file_access_permission(request.file_key, user_id, user_role, "access"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only access your own files"
+            )
+        
+        # Check if object exists
+        try:
+            s3_client.head_object(Bucket=settings.s3_bucket_name, Key=request.file_key)
+        except ClientError as e:
+            if e.response['Error']['Code'] == '404':
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"File not found: {request.file_key}"
+                )
+            raise e
+        
+        # Generate presigned URL
+        presigned_url = s3_client.generate_presigned_url(
+            'get_object',
+            Params={
+                'Bucket': settings.s3_bucket_name,
+                'Key': request.file_key
+            },
+            ExpiresIn=request.expiration
+        )
+        
+        expires_at = datetime.utcnow() + timedelta(seconds=request.expiration)
+        
+        return DownloadUrlResponse(
+            download_url=presigned_url,
+            file_key=request.file_key,
+            expires_at=expires_at
+        )
+        
+    except ClientError as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"AWS S3 error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unexpected error: {str(e)}"
+        )
+
+@router.get("/bucket-contents", response_model=BucketContentsResponse)
+async def list_bucket_contents(
+    prefix: Optional[str] = Query(None, description="Filter objects by prefix"),
+    max_keys: int = Query(100, description="Maximum number of objects to return"),
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    List contents of the S3 bucket
+    Therapists can see all files, patients can only see their own files
+    """
+    try:
+        settings = get_settings()
+        s3_client = get_s3_client()
+        
+        if not settings.s3_bucket_name:
+            raise HTTPException(
+                status_code=500,
+                detail="S3 bucket name not configured"
+            )
+        
+        # Determine the actual prefix based on user role
+        user_id = current_user.get('id')
+        user_role = current_user.get('role')
+        
+        # For patients, restrict to their own files
+        if user_role == "paciente":
+            user_specific_prefix = f"users/{user_id}/"
+            # If user provided a prefix, append it to their user-specific path
+            if prefix:
+                actual_prefix = f"{user_specific_prefix}{prefix.strip('/')}"
+            else:
+                actual_prefix = user_specific_prefix
+        else:
+            # Therapists can use any prefix or see all files
+            actual_prefix = prefix
+        
+        # List objects
+        list_params = {
+            'Bucket': settings.s3_bucket_name,
+            'MaxKeys': max_keys
+        }
+        
+        if actual_prefix:
+            list_params['Prefix'] = actual_prefix
+        
+        response = s3_client.list_objects_v2(**list_params)
+        
+        objects = []
+        if 'Contents' in response:
+            for obj in response['Contents']:
+                objects.append(S3Object(
+                    key=obj['Key'],
+                    size=obj['Size'],
+                    last_modified=obj['LastModified'],
+                    etag=obj['ETag'].strip('"')
+                ))
+        
+        return BucketContentsResponse(
+            objects=objects,
+            prefix=actual_prefix,
+            total_count=len(objects)
+        )
+        
+    except ClientError as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"AWS S3 error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unexpected error: {str(e)}"
+        )
+
+@router.delete("/object", response_model=DeleteObjectResponse)
+async def delete_object(
+    request: DeleteObjectRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Delete an object from S3 bucket
+    Users can only delete their own files, therapists can delete any file
+    """
+    try:
+        settings = get_settings()
+        s3_client = get_s3_client()
+        
+        if not settings.s3_bucket_name:
+            raise HTTPException(
+                status_code=500,
+                detail="S3 bucket name not configured"
+            )
+        
+        # Security check: Users can only delete their own files
+        user_id = current_user.get('id')
+        user_role = current_user.get('role')
+        
+        # Check if user has permission to delete this file
+        if not check_file_access_permission(request.file_key, user_id, user_role, "delete"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only delete your own files"
+            )
+        
+        # Check if object exists
+        try:
+            s3_client.head_object(Bucket=settings.s3_bucket_name, Key=request.file_key)
+        except ClientError as e:
+            if e.response['Error']['Code'] == '404':
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"File not found: {request.file_key}"
+                )
+            raise e
+        
+        # Delete object
+        s3_client.delete_object(
+            Bucket=settings.s3_bucket_name,
+            Key=request.file_key
+        )
+        
+        return DeleteObjectResponse(
+            success=True,
+            message="Object deleted successfully",
+            file_key=request.file_key
+        )
+        
+    except ClientError as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"AWS S3 error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unexpected error: {str(e)}"
+        )
+
+@router.get("/files/{file_key:path}")
+async def get_file_url(
+    file_key: str,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Generate a presigned download URL for a file
+    """
+    try:
+        # Security check: Users can only access their own files
+        user_id = current_user.get('id')
+        user_role = current_user.get('role')
+        
+        # Check if user has permission to access this file
+        if not check_file_access_permission(file_key, user_id, user_role, "access"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only access your own files"
+            )
+        
+        settings = get_settings()
+        s3_client = get_s3_client()
+        
+        if not settings.s3_bucket_name:
+            raise HTTPException(
+                status_code=500,
+                detail="S3 bucket name not configured"
+            )
+        
+        # Check if object exists
+        try:
+            s3_client.head_object(Bucket=settings.s3_bucket_name, Key=file_key)
+        except ClientError as e:
+            if e.response['Error']['Code'] == '404':
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"File not found: {file_key}"
+                )
+            raise e
+        
+        # Generate presigned URL (valid for 1 hour)
+        presigned_url = s3_client.generate_presigned_url(
+            'get_object',
+            Params={
+                'Bucket': settings.s3_bucket_name,
+                'Key': file_key
+            },
+            ExpiresIn=3600
+        )
+        
+        return {
+            "download_url": presigned_url,
+            "file_key": file_key,
+            "expires_in": 3600
+        }
+        
+    except ClientError as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"AWS S3 error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unexpected error: {str(e)}"
+        )
+
+@router.post("/proxy-upload")
+async def proxy_upload_to_s3(
+    file: UploadFile,
+    custom_path: Optional[str] = Form(None),
+    current_user: dict = Depends(get_current_user)
+):
+    """Proxy upload through backend to avoid CORS issues"""
+    try:
+        settings = get_settings()
+        s3_client = get_s3_client()
+        
+        if not settings.s3_bucket_name:
+            raise HTTPException(status_code=500, detail="S3 bucket name not configured")
+        
+        # Generate file key
+        if custom_path:
+            user_role = current_user.get('role')
+            if user_role != "terapeuta":
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only therapists can use custom paths")
+            file_key = generate_unique_key(file.filename, custom_path.strip('/'))
+        else:
+            user_id = current_user.get('id')
+            user_role = current_user.get('role', 'unknown')
+            user_folder = f"users/{user_id}/{user_role}"
+            file_key = generate_unique_key(file.filename, user_folder)
+        
+        # Upload directly to S3
+        file_content = await file.read()
+        s3_client.put_object(
+            Bucket=settings.s3_bucket_name,
+            Key=file_key,
+            Body=file_content,
+            ContentType=file.content_type or 'application/octet-stream'
+        )
+        
+        # Generate file URL
+        file_url = f"/aws-s3/files/{file_key}"
+        
+        return {
+            "success": True,
+            "file_key": file_key,
+            "file_url": file_url,
+            "bucket_name": settings.s3_bucket_name
+        }
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
+
+@router.get("/health")
+async def health_check(current_user: dict = Depends(get_current_user)):
+    """
+    Health check endpoint to verify S3 connection - Only therapists can check health
+    """
+    # Only therapists can check S3 health
+    if current_user.get('role') != "terapeuta":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only therapists can check S3 health status"
+        )
+    
+    try:
+        settings = get_settings()
+        s3_client = get_s3_client()
+        
+        if not settings.s3_bucket_name:
+            raise HTTPException(
+                status_code=500,
+                detail="S3 bucket name not configured"
+            )
+        
+        # Test connection by checking if bucket exists
+        s3_client.head_bucket(Bucket=settings.s3_bucket_name)
+        
+        return {
+            "status": "healthy",
+            "bucket": settings.s3_bucket_name,
+            "region": settings.aws_region,
+            "message": "S3 connection successful"
+        }
+        
+    except ClientError as e:
+        if e.response['Error']['Code'] == '404':
+            raise HTTPException(
+                status_code=404,
+                detail=f"Bucket not found: {settings.s3_bucket_name}"
+            )
+        raise HTTPException(
+            status_code=500,
+            detail=f"AWS S3 error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unexpected error: {str(e)}"
+        )
