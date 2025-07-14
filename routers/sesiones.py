@@ -17,6 +17,7 @@ from config import get_settings
 from supabase import Client
 from routers.auth import get_current_user
 from routers.aws_bucket import get_s3_client
+from tasks import analyze_existing_session
 
 router = APIRouter(
     prefix="/sesiones",
@@ -942,6 +943,45 @@ async def generate_session_analysis(sesion_id: str, supabase: Client = Depends(g
         raise
     except Exception as e:
         print(f"Error generating session analysis: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error interno del servidor: {str(e)}")
+
+@router.post("/{sesion_id}/start-background-analysis")
+async def start_background_analysis(
+    sesion_id: str, 
+    supabase: Client = Depends(get_supabase_client),
+    current_user = Depends(get_current_user)
+):
+    """Start background AI analysis for an existing session"""
+    try:
+        # Verify session exists and has transcript
+        response = supabase.table("sesion").select("transcripcion, terapeuta_id").eq("id", sesion_id).execute()
+        
+        if not response.data:
+            raise HTTPException(status_code=404, detail="Sesión no encontrada")
+        
+        session_data = response.data[0]
+        
+        # Verify user owns this session
+        if session_data.get('terapeuta_id') != current_user['id']:
+            raise HTTPException(status_code=403, detail="No autorizado para esta sesión")
+        
+        # Check if transcript exists
+        if not session_data.get('transcripcion'):
+            raise HTTPException(status_code=400, detail="No se puede generar análisis sin transcripción")
+        
+        # Start background analysis task
+        task = analyze_existing_session.delay(sesion_id)
+        
+        return {
+            "message": "Análisis iniciado en segundo plano", 
+            "session_id": sesion_id,
+            "task_id": task.id
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error starting background analysis: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error interno del servidor: {str(e)}")
 
 @router.post("/create-default-session-types/{terapeuta_id}")

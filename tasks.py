@@ -440,3 +440,56 @@ def analyze_session(self, draft_id: str):
             raise self.retry(countdown=60 * (2 ** self.request.retries))  # Exponential backoff
         
         raise e 
+
+@celery_app.task(bind=True, max_retries=2)
+def analyze_existing_session(self, session_id: str):
+    """Background task for AI analysis of existing sessions"""
+    try:
+        print(f"🤖 Starting AI analysis task for session {session_id}")
+        
+        # Get session data
+        result = supabase.table("sesion").select("*").eq("id", session_id).execute()
+        
+        if not result.data:
+            raise Exception(f"Session {session_id} not found")
+            
+        session_data = result.data[0]
+        
+        # Check if transcript exists
+        if not session_data.get('transcripcion'):
+            raise Exception("No transcript available for analysis")
+        
+        # Create AI agent
+        agent = create_therapy_agent(settings.openai_api_key)
+        
+        # Generate analysis
+        start_time = time.time()
+        analysis = asyncio.run(agent.analyze_session(session_data))
+        processing_time = time.time() - start_time
+        
+        # Update session with analysis
+        supabase.table("sesion").update({
+            "analisis_ia": analysis
+        }).eq("id", session_id).execute()
+        
+        print(f"✅ AI analysis completed for session {session_id} in {processing_time:.2f}s")
+        
+        return {
+            "session_id": session_id,
+            "status": "completed",
+            "analysis_length": len(analysis),
+            "processing_time": processing_time
+        }
+        
+    except Exception as e:
+        error_msg = f"Error en análisis de IA: {str(e)}"
+        print(f"❌ AI analysis error for session {session_id}: {error_msg}")
+        print(f"❌ Full traceback:")
+        traceback.print_exc()
+        
+        # Retry logic
+        if self.request.retries < self.max_retries:
+            print(f"🔄 Retrying AI analysis task (attempt {self.request.retries + 1})")
+            raise self.retry(countdown=60 * (2 ** self.request.retries))
+        
+        raise e 
