@@ -578,4 +578,11 @@ class EstadoBorradorSesion(str, Enum):
     guardando = "guardando"
     completado = "completado"
     fallido = "fallido"
-    cancelado = "cancelado" 
+    cancelado = "cancelado"
+
+class TaskStartResponse(BaseModel):
+    """Response model for starting background tasks"""
+    message: str
+    draft_id: str
+    task_id: Optional[str] = None
+    job_id: Optional[str] = None 

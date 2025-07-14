@@ -10,6 +10,8 @@ __pycache__/
 venv/
 env/
 .venv/
+joy_venv/
+nombre_del_entorno/
 .env
 
 # FastAPI/Uvicorn

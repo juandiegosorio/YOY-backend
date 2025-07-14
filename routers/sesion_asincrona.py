@@ -14,9 +14,11 @@ from models import (
     ProgresoResponse,
     DatosSesionBorrador,
     EstadoBorradorSesion,
-    ArchivoVideoInfo
+    ArchivoVideoInfo,
+    TaskStartResponse
 )
 from routers.auth import get_current_user
+from tasks import transcribe_video, analyze_session
 
 router = APIRouter(prefix="/sesiones-asincronas", tags=["sesiones-asincronas"])
 
@@ -285,23 +287,84 @@ async def get_resume_upload_info(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error getting resume upload info: {str(e)}")
 
-@router.post("/start-processing/{draft_id}")
-async def start_video_processing(
+@router.post("/start-transcription/{draft_id}", response_model=TaskStartResponse)
+async def start_transcription(
     draft_id: str,
     supabase: Client = Depends(get_supabase_client),
     current_user = Depends(get_current_user)
 ):
-    """Start async video processing for a draft"""
+    """Start background video transcription for a draft"""
     try:
-        # Update draft status to processing
-        update_data = {
-            "estado": EstadoBorradorSesion.procesando.value,
-            "progreso_general": 5,
-            "trabajo_actual": "Iniciando procesamiento de video...",
-            "updated_at": datetime.utcnow().isoformat()
-        }
+        print(f"🔍 Starting transcription for draft: {draft_id}")
         
-        result = supabase.table("sesion_borrador_temporal").update(update_data).eq(
+        # Get draft data to validate and extract video info
+        result = supabase.table("sesion_borrador_temporal").select("*").eq(
+            "id", draft_id
+        ).eq(
+            "terapeuta_id", current_user['id']
+        ).execute()
+        
+        print(f"📊 Database result: {len(result.data) if result.data else 0} records found")
+        
+        if not result.data:
+            raise HTTPException(status_code=404, detail="Session draft not found")
+            
+        draft_data = result.data[0]
+        video_info = draft_data.get('archivo_video_info', {})
+        datos_sesion = draft_data.get('datos_sesion', {})
+        
+        print(f"📹 Video info keys: {list(video_info.keys())}")
+        print(f"📋 Datos sesion keys: {list(datos_sesion.keys())}")
+        
+        # Check if video is uploaded to S3
+        s3_url = video_info.get('video_url')
+        s3_file_key = video_info.get('file_key') or video_info.get('file_id')
+        
+        # If s3_file_key is still None, extract from video_url path
+        if not s3_file_key and s3_url and s3_url.startswith('/aws-s3/files/'):
+            # Extract file key from path: /aws-s3/files/therapist_id/patient_id/filename.mp4
+            s3_file_key = s3_url.replace('/aws-s3/files/', '')
+        
+        print(f"🌐 S3 URL: {s3_url}")
+        print(f"🗝️ S3 File Key: {s3_file_key}")
+        
+        if not s3_url or not s3_file_key:
+            raise HTTPException(status_code=400, detail="No video uploaded to S3 for transcription")
+            
+        # Get number of speakers
+        num_voces = datos_sesion.get('num_voces', 2)
+        print(f"🎤 Number of speakers: {num_voces}")
+        
+        # Start background transcription task
+        print(f"🚀 Dispatching task to Celery...")
+        task = transcribe_video.delay(draft_id, s3_file_key, s3_url, num_voces)
+        print(f"✅ Task dispatched with ID: {task.id}")
+        
+        return TaskStartResponse(
+            message="Transcription started in background", 
+            draft_id=draft_id,
+            task_id=task.id
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"❌ Error in start_transcription: {str(e)}")
+        print(f"❌ Error type: {type(e).__name__}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Error starting transcription: {str(e)}")
+
+@router.post("/start-analysis/{draft_id}", response_model=TaskStartResponse)
+async def start_analysis(
+    draft_id: str,
+    supabase: Client = Depends(get_supabase_client),
+    current_user = Depends(get_current_user)
+):
+    """Start background AI analysis for a draft"""
+    try:
+        # Get draft data to validate transcript exists
+        result = supabase.table("sesion_borrador_temporal").select("*").eq(
             "id", draft_id
         ).eq(
             "terapeuta_id", current_user['id']
@@ -309,11 +372,79 @@ async def start_video_processing(
         
         if not result.data:
             raise HTTPException(status_code=404, detail="Session draft not found")
+            
+        draft_data = result.data[0]
+        video_info = draft_data.get('archivo_video_info', {})
+        transcript = video_info.get('transcript')
         
-        # Here you would normally trigger background video processing
-        # For now, we'll just return success
+        if not transcript:
+            raise HTTPException(status_code=400, detail="No transcript available for analysis. Please generate transcript first.")
+            
+        # Start background analysis task
+        task = analyze_session.delay(draft_id)
         
-        return {"message": "Video processing started", "draft_id": draft_id}
+        return TaskStartResponse(
+            message="AI analysis started in background", 
+            draft_id=draft_id,
+            task_id=task.id
+        )
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error starting analysis: {str(e)}")
+
+@router.post("/start-processing/{draft_id}", response_model=TaskStartResponse)
+async def start_video_processing(
+    draft_id: str,
+    supabase: Client = Depends(get_supabase_client),
+    current_user = Depends(get_current_user)
+):
+    """Start complete async video processing (transcription + analysis) for a draft"""
+    try:
+        # Get draft data to validate and extract video info
+        result = supabase.table("sesion_borrador_temporal").select("*").eq(
+            "id", draft_id
+        ).eq(
+            "terapeuta_id", current_user['id']
+        ).execute()
+        
+        if not result.data:
+            raise HTTPException(status_code=404, detail="Session draft not found")
+            
+        draft_data = result.data[0]
+        video_info = draft_data.get('archivo_video_info', {})
+        datos_sesion = draft_data.get('datos_sesion', {})
+        
+        # Check if video is uploaded to S3
+        s3_url = video_info.get('video_url')
+        s3_file_key = video_info.get('file_key') or video_info.get('file_id')
+        
+        # If s3_file_key is still None, extract from video_url path
+        if not s3_file_key and s3_url and s3_url.startswith('/aws-s3/files/'):
+            # Extract file key from path: /aws-s3/files/therapist_id/patient_id/filename.mp4
+            s3_file_key = s3_url.replace('/aws-s3/files/', '')
+        
+        if not s3_url or not s3_file_key:
+            raise HTTPException(status_code=400, detail="No video uploaded for processing")
+            
+        # Get number of speakers
+        num_voces = datos_sesion.get('num_voces', 2)
+        
+        # Start transcription first, then chain analysis
+        from celery import chain
+        
+        # Create a chain: transcription -> analysis
+        job = chain(
+            transcribe_video.s(draft_id, s3_file_key, s3_url, num_voces),
+            analyze_session.s(draft_id)
+        )
+        
+        result = job.apply_async()
+        
+        return TaskStartResponse(
+            message="Complete video processing started (transcription + analysis)", 
+            draft_id=draft_id,
+            job_id=result.id
+        )
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error starting video processing: {str(e)}") 

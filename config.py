@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # Upload settings
     upload_temp_dir: str = "temp_uploads"
     
+    # Celery settings
+    celery_broker_url: str = os.getenv("CELERY_BROKER_URL", "amqp://localhost")
+    
     # Email settings for invitations
     smtp_server: str = os.getenv("SMTP_SERVER", "smtp.gmail.com")
     smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
