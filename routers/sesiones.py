@@ -799,6 +799,80 @@ async def get_patient_session_detail(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error retrieving session details: {str(e)}")
 
+@router.get("/paciente/sesion/{sesion_id}/download-video")
+async def get_patient_video_download_url(
+    sesion_id: str, 
+    supabase: Client = Depends(get_supabase_client),
+    current_user: dict = Depends(get_current_user)
+):
+    """Generate presigned download URL for session video - patient access"""
+    
+    if current_user.get('role') != "paciente":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only patients can access their own session videos."
+        )
+    
+    try:
+        settings = get_settings()
+        
+        # Get patient ID from user ID
+        patient_id = await get_patient_id_from_user_id(current_user['id'], supabase)
+        
+        # Get session data - only if it belongs to this patient
+        response = supabase.table("sesion").select("video_url, paciente_id").eq("id", sesion_id).eq("paciente_id", patient_id).execute()
+        
+        if not response.data:
+            raise HTTPException(status_code=404, detail="Sesión no encontrada o no accesible")
+        
+        session_data = response.data[0]
+        
+        # Check if video exists
+        video_url = session_data.get('video_url')
+        if not video_url:
+            raise HTTPException(status_code=404, detail="Esta sesión no tiene video")
+        
+        # Extract S3 file key from video URL
+        s3_file_key = None
+        if video_url.startswith('/aws-s3/files/'):
+            # Extract file key from path: /aws-s3/files/therapist_id/patient_id/filename.mp4
+            s3_file_key = video_url.replace('/aws-s3/files/', '')
+        else:
+            raise HTTPException(status_code=400, detail="Video no está almacenado en S3")
+        
+        # Validate S3 configuration
+        if not settings.s3_bucket_name:
+            raise HTTPException(status_code=500, detail="S3 bucket no configurado")
+        
+        if not settings.aws_access_key_id or not settings.aws_secret_access_key:
+            raise HTTPException(status_code=500, detail="Credenciales AWS no configuradas")
+        
+        # Create S3 client
+        s3_client = get_s3_client()
+        
+        # Generate presigned download URL (valid for 5 minutes)
+        download_url = s3_client.generate_presigned_url(
+            'get_object',
+            Params={'Bucket': settings.s3_bucket_name, 'Key': s3_file_key},
+            ExpiresIn=300  # 5 minutes
+        )
+        
+        # Extract filename from S3 key for download
+        filename = s3_file_key.split('/')[-1] if '/' in s3_file_key else s3_file_key
+        
+        return {
+            "download_url": download_url,
+            "filename": filename,
+            "expires_in": 300,
+            "message": "URL de descarga generada exitosamente (válida por 5 minutos)"
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error generating patient video download URL: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error interno del servidor: {str(e)}")
+
 @router.get("/", response_model=List[Sesion])
 async def read_sesiones(
     skip: int = 0, 
