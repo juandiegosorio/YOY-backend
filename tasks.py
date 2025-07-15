@@ -407,7 +407,8 @@ def analyze_session(self, draft_id: str):
             EstadoBorradorSesion.borrador.value,  # Back to draft state
             100, 
             "Análisis de IA completado",
-            analisis_ia=analysis
+            analisis_ia=analysis,
+            analisis_ia_paciente=analysis  # Initially populate patient version with same content
         )
         
         print(f"✅ AI analysis completed for draft {draft_id} in {processing_time:.2f}s")
@@ -469,7 +470,8 @@ def analyze_existing_session(self, session_id: str):
         
         # Update session with analysis
         supabase.table("sesion").update({
-            "analisis_ia": analysis
+            "analisis_ia": analysis,
+            "analisis_ia_paciente": analysis  # Initially populate patient version with same content
         }).eq("id", session_id).execute()
         
         print(f"✅ AI analysis completed for session {session_id} in {processing_time:.2f}s")

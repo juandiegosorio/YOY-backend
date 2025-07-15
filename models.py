@@ -133,6 +133,7 @@ class SesionBase(BaseModel):
     transcripcion: Optional[str] = None
     num_voces: Optional[int] = 2  # Number of speakers in the video for transcription
     analisis_ia: Optional[str] = None  # AI-generated session analysis
+    analisis_ia_paciente: Optional[str] = None  # Patient-friendly version of AI analysis
     duracion_minutos: Optional[int] = None  # Session duration in minutes
     
     # Dynamic fields for custom session types (stored as JSON)
@@ -498,6 +499,7 @@ class ArchivoVideoInfo(BaseModel):
     transcript: Optional[str] = None  # Generated transcript
     script_text: Optional[str] = None  # Formatted script with speaker diarization
     analisis_ia: Optional[str] = None  # AI-generated analysis
+    analisis_ia_paciente: Optional[str] = None  # Patient-friendly version of AI analysis
 
 class SesionBorradorCreate(BaseModel):
     """Model for creating a new session draft"""

@@ -931,7 +931,8 @@ async def generate_session_analysis(sesion_id: str, supabase: Client = Depends(g
         
         # Update session with analysis
         update_response = supabase.table("sesion").update({
-            "analisis_ia": analysis
+            "analisis_ia": analysis,
+            "analisis_ia_paciente": analysis  # Initially populate patient version with same content
         }).eq("id", sesion_id).execute()
         
         if not update_response.data:
