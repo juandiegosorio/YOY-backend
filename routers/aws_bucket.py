@@ -61,6 +61,35 @@ class DeleteObjectResponse(BaseModel):
     message: str
     file_key: str
 
+# Multipart upload models
+class InitiateMultipartUploadRequest(BaseModel):
+    file_name: str = Field(..., description="Name of the file to upload")
+    custom_path: Optional[str] = Field(None, description="Custom full path override (for therapist/patient structure)")
+
+class InitiateMultipartUploadResponse(BaseModel):
+    upload_id: str
+    file_key: str
+    bucket_name: str
+
+class PresignedPartUrlRequest(BaseModel):
+    upload_id: str = Field(..., description="Multipart upload ID")
+    file_key: str = Field(..., description="S3 object key")
+    part_number: int = Field(..., description="Part number (1-10000)")
+
+class PresignedPartUrlResponse(BaseModel):
+    presigned_url: str
+    part_number: int
+
+class CompleteMultipartUploadRequest(BaseModel):
+    upload_id: str = Field(..., description="Multipart upload ID")
+    file_key: str = Field(..., description="S3 object key")
+    parts: List[dict] = Field(..., description="List of parts with ETag and PartNumber")
+
+class CompleteMultipartUploadResponse(BaseModel):
+    success: bool
+    message: str
+    file_key: str
+
 # Helper functions
 def get_s3_client():
     """Create and return S3 client"""
@@ -537,14 +566,70 @@ async def proxy_upload_to_s3(
             user_folder = f"users/{user_id}/{user_role}"
             file_key = generate_unique_key(file.filename, user_folder)
         
-        # Upload directly to S3
-        file_content = await file.read()
-        s3_client.put_object(
-            Bucket=settings.s3_bucket_name,
-            Key=file_key,
-            Body=file_content,
-            ContentType=file.content_type or 'application/octet-stream'
-        )
+        # For large files (>100MB), use multipart upload
+        if file.size and file.size > 100 * 1024 * 1024:  # 100MB
+            # Initiate multipart upload
+            response = s3_client.create_multipart_upload(
+                Bucket=settings.s3_bucket_name,
+                Key=file_key,
+                ContentType=file.content_type or 'application/octet-stream'
+            )
+            upload_id = response['UploadId']
+            
+            try:
+                # Upload in chunks
+                chunk_size = 5 * 1024 * 1024  # 5MB chunks
+                parts = []
+                part_number = 1
+                
+                while True:
+                    chunk = await file.read(chunk_size)
+                    if not chunk:
+                        break
+                    
+                    # Upload part
+                    part_response = s3_client.upload_part(
+                        Bucket=settings.s3_bucket_name,
+                        Key=file_key,
+                        UploadId=upload_id,
+                        PartNumber=part_number,
+                        Body=chunk
+                    )
+                    
+                    parts.append({
+                        'ETag': part_response['ETag'],
+                        'PartNumber': part_number
+                    })
+                    part_number += 1
+                
+                # Complete multipart upload
+                s3_client.complete_multipart_upload(
+                    Bucket=settings.s3_bucket_name,
+                    Key=file_key,
+                    UploadId=upload_id,
+                    MultipartUpload={'Parts': parts}
+                )
+                
+            except Exception as e:
+                # Abort multipart upload on error
+                try:
+                    s3_client.abort_multipart_upload(
+                        Bucket=settings.s3_bucket_name,
+                        Key=file_key,
+                        UploadId=upload_id
+                    )
+                except:
+                    pass
+                raise e
+        else:
+            # For smaller files, use direct upload
+            file_content = await file.read()
+            s3_client.put_object(
+                Bucket=settings.s3_bucket_name,
+                Key=file_key,
+                Body=file_content,
+                ContentType=file.content_type or 'application/octet-stream'
+            )
         
         # Generate file URL
         file_url = f"/aws-s3/files/{file_key}"
@@ -561,16 +646,7 @@ async def proxy_upload_to_s3(
 
 @router.get("/health")
 async def health_check(current_user: dict = Depends(get_current_user)):
-    """
-    Health check endpoint to verify S3 connection - Only therapists can check health
-    """
-    # Only therapists can check S3 health
-    if current_user.get('role') != "terapeuta":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only therapists can check S3 health status"
-        )
-    
+    """Health check for S3 connectivity"""
     try:
         settings = get_settings()
         s3_client = get_s3_client()
@@ -581,22 +657,195 @@ async def health_check(current_user: dict = Depends(get_current_user)):
                 detail="S3 bucket name not configured"
             )
         
-        # Test connection by checking if bucket exists
-        s3_client.head_bucket(Bucket=settings.s3_bucket_name)
+        # Try to list objects (limited to 1) to test connectivity
+        response = s3_client.list_objects_v2(
+            Bucket=settings.s3_bucket_name,
+            MaxKeys=1
+        )
         
         return {
             "status": "healthy",
-            "bucket": settings.s3_bucket_name,
-            "region": settings.aws_region,
+            "bucket_name": settings.s3_bucket_name,
+            "region": settings.aws_region or 'us-east-1',
             "message": "S3 connection successful"
         }
         
     except ClientError as e:
-        if e.response['Error']['Code'] == '404':
+        raise HTTPException(
+            status_code=500,
+            detail=f"AWS S3 error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unexpected error: {str(e)}"
+        )
+
+# Multipart upload endpoints
+@router.post("/initiate-multipart-upload", response_model=InitiateMultipartUploadResponse)
+async def initiate_multipart_upload(
+    request: InitiateMultipartUploadRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Initiate a multipart upload for large files
+    """
+    try:
+        settings = get_settings()
+        s3_client = get_s3_client()
+        
+        if not settings.s3_bucket_name:
             raise HTTPException(
-                status_code=404,
-                detail=f"Bucket not found: {settings.s3_bucket_name}"
+                status_code=500,
+                detail="S3 bucket name not configured"
             )
+        
+        # Determine folder path - allow custom path for therapist/patient structure
+        if request.custom_path:
+            # For custom paths (like therapist/patient/filename), use as-is but validate user access
+            user_role = current_user.get('role')
+            if user_role != "terapeuta":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only therapists can use custom paths"
+                )
+            file_key = generate_unique_key(request.file_name, request.custom_path.strip('/'))
+        else:
+            # Create user-specific folder path for security (existing behavior)
+            user_id = current_user.get('id')
+            user_role = current_user.get('role', 'unknown')
+            
+            # Build secure folder path: users/{user_id}/{role}/{optional_subfolder}
+            user_folder = f"users/{user_id}/{user_role}"
+            
+            # Generate unique key with user-specific path
+            file_key = generate_unique_key(request.file_name, user_folder)
+        
+        # Initiate multipart upload
+        response = s3_client.create_multipart_upload(
+            Bucket=settings.s3_bucket_name,
+            Key=file_key,
+            ContentType=get_content_type(request.file_name)
+        )
+        
+        return InitiateMultipartUploadResponse(
+            upload_id=response['UploadId'],
+            file_key=file_key,
+            bucket_name=settings.s3_bucket_name
+        )
+        
+    except ClientError as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"AWS S3 error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unexpected error: {str(e)}"
+        )
+
+@router.post("/presigned-part-url", response_model=PresignedPartUrlResponse)
+async def generate_presigned_part_url(
+    request: PresignedPartUrlRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Generate a presigned URL for uploading a part of a multipart upload
+    """
+    try:
+        settings = get_settings()
+        s3_client = get_s3_client()
+        
+        if not settings.s3_bucket_name:
+            raise HTTPException(
+                status_code=500,
+                detail="S3 bucket name not configured"
+            )
+        
+        # Security check: Users can only access their own files
+        user_id = current_user.get('id')
+        user_role = current_user.get('role')
+        
+        # Check if user has permission to access this file
+        if not check_file_access_permission(request.file_key, user_id, user_role, "access"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only access your own files"
+            )
+        
+        # Generate presigned URL for uploading part
+        presigned_url = s3_client.generate_presigned_url(
+            'upload_part',
+            Params={
+                'Bucket': settings.s3_bucket_name,
+                'Key': request.file_key,
+                'UploadId': request.upload_id,
+                'PartNumber': request.part_number
+            },
+            ExpiresIn=3600  # 1 hour
+        )
+        
+        return PresignedPartUrlResponse(
+            presigned_url=presigned_url,
+            part_number=request.part_number
+        )
+        
+    except ClientError as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"AWS S3 error: {str(e)}"
+        )
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unexpected error: {str(e)}"
+        )
+
+@router.post("/complete-multipart-upload", response_model=CompleteMultipartUploadResponse)
+async def complete_multipart_upload(
+    request: CompleteMultipartUploadRequest,
+    current_user: dict = Depends(get_current_user)
+):
+    """
+    Complete a multipart upload
+    """
+    try:
+        settings = get_settings()
+        s3_client = get_s3_client()
+        
+        if not settings.s3_bucket_name:
+            raise HTTPException(
+                status_code=500,
+                detail="S3 bucket name not configured"
+            )
+        
+        # Security check: Users can only access their own files
+        user_id = current_user.get('id')
+        user_role = current_user.get('role')
+        
+        # Check if user has permission to access this file
+        if not check_file_access_permission(request.file_key, user_id, user_role, "access"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only access your own files"
+            )
+        
+        # Complete multipart upload
+        response = s3_client.complete_multipart_upload(
+            Bucket=settings.s3_bucket_name,
+            Key=request.file_key,
+            UploadId=request.upload_id,
+            MultipartUpload={'Parts': request.parts}
+        )
+        
+        return CompleteMultipartUploadResponse(
+            success=True,
+            message="Multipart upload completed successfully",
+            file_key=request.file_key
+        )
+        
+    except ClientError as e:
         raise HTTPException(
             status_code=500,
             detail=f"AWS S3 error: {str(e)}"

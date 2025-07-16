@@ -21,3 +21,4 @@ boto3
 botocore
 celery==5.3.4
 kombu==5.3.3
+moviepy==1.0.3

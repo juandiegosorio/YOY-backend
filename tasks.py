@@ -9,6 +9,7 @@ from typing import List
 from elevenlabs.client import ElevenLabs
 import boto3
 from botocore.exceptions import ClientError
+from moviepy.editor import VideoFileClip
 
 from celery import current_task
 from celery_app import celery_app
@@ -29,14 +30,52 @@ supabase = get_supabase_client()
 # SELF-CONTAINED HELPER FUNCTIONS
 # ================================
 
+def extract_audio_from_video(video_path: str) -> str:
+    """Extract audio from video for transcription - much smaller file size"""
+    try:
+        print(f"🎵 Extracting audio from video: {video_path}")
+        
+        # Create audio output path
+        audio_path = tempfile.NamedTemporaryFile(delete=False, suffix='.mp3')
+        audio_path.close()
+        
+        # Load video and extract audio
+        video = VideoFileClip(video_path)
+        audio = video.audio
+        
+        if audio is None:
+            print(f"❌ No audio track found in video")
+            video.close()
+            return video_path
+        
+        # Extract audio to MP3
+        audio.write_audiofile(audio_path.name, verbose=False, logger=None)
+        video.close()
+        audio.close()
+        
+        # Check audio file size
+        audio_size = os.path.getsize(audio_path.name) / (1024 * 1024)  # MB
+        print(f"✅ Audio extracted: {audio_size:.1f} MB")
+        
+        return audio_path.name
+        
+    except Exception as e:
+        print(f"❌ Audio extraction error: {str(e)}")
+        # Return original file if extraction fails
+        return video_path
+
 def transcribe_video_with_elevenlabs_full(file_path: str, api_key: str, num_speakers: int = 2) -> ElevenLabsResponse:
     """Transcribe video using ElevenLabs and return full response with diarization"""
     try:
         print(f"🔑 Initializing ElevenLabs client...")
         elevenlabs = ElevenLabs(api_key=api_key)
         
-        print(f"📂 Opening file: {file_path}")
-        with open(file_path, 'rb') as audio_file:
+        # Extract audio for transcription (much smaller file)
+        audio_path = extract_audio_from_video(file_path)
+        use_audio = audio_path != file_path
+        
+        print(f"📂 Opening file: {audio_path}")
+        with open(audio_path, 'rb') as audio_file:
             print(f"🎤 Calling ElevenLabs speech-to-text API with diarization (num_speakers={num_speakers})...")
             transcript_obj = elevenlabs.speech_to_text.convert(
                 file=audio_file,
@@ -70,12 +109,20 @@ def transcribe_video_with_elevenlabs_full(file_path: str, api_key: str, num_spea
         print(f"   - Words count: {len(response.words)}")
         print(f"   - Language: {response.language_code} ({response.language_probability:.2%} confidence)")
         
+        # Clean up audio file if it was created
+        if use_audio:
+            cleanup_temp_file(audio_path)
+        
         return response
     except Exception as e:
         print(f"❌ ElevenLabs transcription error: {str(e)}")
         print(f"❌ Error type: {type(e).__name__}")
         print(f"❌ Full ElevenLabs traceback:")
         traceback.print_exc()
+        
+        # Clean up audio file if it was created
+        if 'use_audio' in locals() and use_audio:
+            cleanup_temp_file(audio_path)
         
         error_detail = str(e) if str(e) else f"Unknown {type(e).__name__} error occurred"
         raise Exception(f"Transcription failed: {error_detail}")
