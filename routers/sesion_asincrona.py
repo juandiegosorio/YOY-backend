@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends, status
+from fastapi import APIRouter, HTTPException, Depends, status, Request, Query
 from typing import List, Optional
 from datetime import datetime, timedelta
 import uuid
@@ -237,22 +237,49 @@ async def get_draft_progress(
 @router.delete("/drafts/{draft_id}")
 async def delete_session_draft(
     draft_id: str,
+    preserve_video: bool = Query(False, description="Preserve S3 video when deleting draft (used when session is successfully saved)"),
     supabase: Client = Depends(get_supabase_client),
     current_user = Depends(get_current_user)
 ):
-    """Delete a session draft"""
+    """Delete a session draft and optionally its S3 video if present"""
     try:
+        # Fetch draft to get S3 info before deleting
+        draft_result = supabase.table("sesion_borrador_temporal").select("*").eq(
+            "id", draft_id
+        ).eq(
+            "terapeuta_id", current_user['id']
+        ).execute()
+        if not draft_result.data:
+            raise HTTPException(status_code=404, detail="Session draft not found")
+        draft = draft_result.data[0]
+        archivo_video_info = draft.get('archivo_video_info', {})
+        s3_file_key = archivo_video_info.get('file_key')
+        video_url = archivo_video_info.get('video_url')
+        # Extract file_key from video_url if not present
+        if not s3_file_key and video_url and video_url.startswith('/aws-s3/files/'):
+            s3_file_key = video_url.replace('/aws-s3/files/', '')
+
+        # Delete draft from DB
         result = supabase.table("sesion_borrador_temporal").delete().eq(
             "id", draft_id
         ).eq(
             "terapeuta_id", current_user['id']
         ).execute()
-        
         if not result.data:
             raise HTTPException(status_code=404, detail="Session draft not found")
-        
-        return {"message": "Session draft deleted successfully"}
-        
+
+        # Delete from S3 only if preserve_video is False
+        if s3_file_key and not preserve_video:
+            from .aws_bucket import delete_s3_object_direct
+            success = delete_s3_object_direct(s3_file_key, current_user["id"], current_user["role"])
+            if success:
+                print(f"Successfully deleted S3 video: {s3_file_key}")
+            else:
+                print(f"Failed to delete S3 video: {s3_file_key}")
+        elif s3_file_key and preserve_video:
+            print(f"Preserving S3 video: {s3_file_key} (draft deleted but video kept for saved session)")
+
+        return {"message": "Session draft deleted successfully" + (" (video preserved)" if preserve_video else " (video deleted)")}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error deleting session draft: {str(e)}")
 

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends, Query, BackgroundTasks, File, UploadFile, Form, status
+from fastapi import APIRouter, HTTPException, Depends, Query, BackgroundTasks, File, UploadFile, Form, status, Request
 from typing import List, Optional
 import os
 import tempfile
@@ -965,15 +965,40 @@ async def update_sesion(
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.delete("/{sesion_id}")
-async def delete_sesion(sesion_id: str, supabase: Client = Depends(get_supabase_client)):
-    """Delete a session"""
+async def delete_sesion(
+    sesion_id: str, 
+    supabase: Client = Depends(get_supabase_client), 
+    current_user: dict = Depends(get_current_user)
+):
+    """Delete a session and its S3 video if present"""
     try:
-        response = supabase.table("sesion").delete().eq("id", sesion_id).execute()
-        if not response.data:
-            raise HTTPException(status_code=404, detail="Sesión not found")
-        return {"message": "Sesión deleted successfully"}
+        # Fetch session to get S3 info before deleting
+        session_result = supabase.table("sesion").select("*").eq("id", sesion_id).execute()
+        if not session_result.data:
+            raise HTTPException(status_code=404, detail="Session not found")
+        session = session_result.data[0]
+        video_url = session.get('video_url')
+        s3_file_key = None
+        if video_url and video_url.startswith('/aws-s3/files/'):
+            s3_file_key = video_url.replace('/aws-s3/files/', '')
+
+        # Delete session from DB
+        result = supabase.table("sesion").delete().eq("id", sesion_id).execute()
+        if not result.data:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        # Delete from S3 if file_key exists using direct S3 deletion
+        if s3_file_key:
+            from .aws_bucket import delete_s3_object_direct
+            success = delete_s3_object_direct(s3_file_key, current_user["id"], current_user["role"])
+            if success:
+                print(f"Successfully deleted S3 video: {s3_file_key}")
+            else:
+                print(f"Failed to delete S3 video: {s3_file_key}")
+
+        return {"message": "Session and video deleted successfully"}
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Error deleting session: {str(e)}")
 
 @router.post("/{sesion_id}/generar-analisis")
 async def generate_session_analysis(sesion_id: str, supabase: Client = Depends(get_supabase_client)):

@@ -131,6 +131,34 @@ def check_file_access_permission(file_key: str, user_id: str, user_role: str, op
     expected_user_path = f"users/{user_id}/"
     return file_key.startswith(expected_user_path)
 
+def delete_s3_object_direct(file_key: str, user_id: str, user_role: str) -> bool:
+    """
+    Delete an S3 object directly using the existing S3 client and permission logic.
+    Returns True if successful, False otherwise.
+    """
+    try:
+        # Check if user has permission to delete this file
+        if not check_file_access_permission(file_key, user_id, user_role, "delete"):
+            print(f"Permission denied: User {user_id} cannot delete {file_key}")
+            return False
+        
+        # Get S3 client and delete object
+        s3_client = get_s3_client()
+        bucket_name = os.getenv("S3_BUCKET_NAME")
+        
+        if not bucket_name:
+            print("S3_BUCKET_NAME not configured")
+            return False
+        
+        # Delete the object
+        s3_client.delete_object(Bucket=bucket_name, Key=file_key)
+        print(f"Successfully deleted S3 object: {file_key}")
+        return True
+        
+    except Exception as e:
+        print(f"Error deleting S3 object {file_key}: {str(e)}")
+        return False
+
 # API Routes
 @router.post("/presigned-upload-url", response_model=PresignedUrlResponse)
 async def generate_presigned_upload_url(
