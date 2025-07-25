@@ -12,6 +12,7 @@ env/
 .venv/
 joy_venv/
 nombre_del_entorno/
+nuevo_de_prueba/
 .env
 
 # FastAPI/Uvicorn

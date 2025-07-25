@@ -49,9 +49,9 @@ async def update_terapeuta_profile(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Solo los terapeutas pueden acceder a este recurso"
         )
-    
+    update_data = profile_update.dict(exclude_unset=True)
     # Update user profile
-    response = supabase.table('users').update(profile_update.dict(exclude_unset=True)).eq('id', current_user.get('id')).execute()
+    response = supabase.table('users').update(update_data).eq('id', current_user.get('id')).execute()
     
     if not response.data:
         raise HTTPException(

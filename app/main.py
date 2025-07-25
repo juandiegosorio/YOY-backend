@@ -2,6 +2,8 @@ import sys
 import os
 from pathlib import Path
 
+from mangum import Mangum
+
 # Add shared modules to path
 current_dir = Path(__file__).resolve().parent.parent
 sys.path.append(str(current_dir))
@@ -30,6 +32,7 @@ app = FastAPI(
     description="API para gestionar pacientes y sesiones de psicoterapia",
     version="1.0.0"
 )
+
 
 # Configure CORS
 app.add_middleware(
@@ -67,6 +70,8 @@ app.include_router(ai_agent.router, prefix="/api/v1")
 app.include_router(invitations.router, prefix="/api/v1")
 app.include_router(sesion_asincrona.router, prefix="/api/v1")
 app.include_router(aws_bucket.router, prefix="/api/v1")
+
+handler = Mangum(app)
 
 @app.get("/")
 async def root():
