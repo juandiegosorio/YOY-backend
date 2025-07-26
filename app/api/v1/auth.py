@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Body
+from fastapi import APIRouter, Depends, HTTPException, status, Body, Request
 from fastapi.security import OAuth2PasswordBearer
 from google.oauth2 import id_token # Keep for now, might remove if not used elsewhere
 from google.auth.transport import requests as google_auth_requests # Renamed to avoid conflict
@@ -234,7 +234,8 @@ async def google_register(request: GoogleAuthRequest):
                 "name": name,
                 "google_id": google_user_id,
                 "role": request.role,
-                "contrasenia": None # No password for Google sign-in
+                "contrasenia": None, # No password for Google sign-in
+                "must_change_password": False  # Google users don't need to change password
             }
             try:
                 response = supabase.table("users").insert(new_user_payload).execute()
@@ -284,7 +285,12 @@ async def google_auth(request: GoogleAuthRequest):
 
 @router.get("/me", response_model=User)
 async def read_users_me(current_user: dict = Depends(get_current_user)):
-    return current_user 
+    return current_user
+
+@router.get("/test-auth")
+async def test_auth(current_user: dict = Depends(get_current_user)):
+    """Simple endpoint to test if authentication is working"""
+    return {"message": "Authentication working", "user": current_user} 
 
 class UserRegisterRequest(BaseModel):
     email: str
@@ -331,7 +337,8 @@ async def _register_user_with_email(user_data: UserRegisterRequest):
         "name": user_data.name,
         "contrasenia": hashed_password.decode('utf-8'), # Store as string
         "role": user_data.role,
-        "google_id": None # Explicitly None for password registration
+        "google_id": None, # Explicitly None for password registration
+        "must_change_password": False  # Users who register themselves don't need to change password
     }
 
     try:
@@ -451,14 +458,25 @@ async def reset_password(data: PasswordResetBody):
 @router.post("/change-password")
 async def change_password(data: ChangePasswordBody, current_user: dict = Depends(get_current_user)):
     user = current_user
-    if not bcrypt.checkpw(data.old_password.encode('utf-8'), user['contrasenia'].encode('utf-8')):
-        raise HTTPException(status_code=401, detail="Incorrect current password")
-    hashed = bcrypt.hashpw(data.new_password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
-    update_data = {"contrasenia": hashed}
-    if user['role'] == 'paciente':
-        update_data["must_change_password"] = False
-    supabase.table("users").update(update_data).eq("id", user['id']).execute()
-    return {"message": "Password changed successfully"}
+    
+    # For patients who must change password, skip old password verification
+    if user['role'] == 'paciente' and user.get('must_change_password', False):
+        hashed = bcrypt.hashpw(data.new_password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+        update_data = {"contrasenia": hashed, "must_change_password": False}
+        supabase.table("users").update(update_data).eq("id", user['id']).execute()
+        return {"message": "Password changed successfully"}
+    else:
+        # For regular password changes, verify old password
+        if not data.old_password:
+            raise HTTPException(status_code=400, detail="Old password is required")
+        if not bcrypt.checkpw(data.old_password.encode('utf-8'), user['contrasenia'].encode('utf-8')):
+            raise HTTPException(status_code=401, detail="Incorrect current password")
+        hashed = bcrypt.hashpw(data.new_password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+        update_data = {"contrasenia": hashed}
+        if user['role'] == 'paciente':
+            update_data["must_change_password"] = False
+        supabase.table("users").update(update_data).eq("id", user['id']).execute()
+        return {"message": "Password changed successfully"}
 
 @router.post("/login/patient", response_model=Token)
 async def login_patient(form_data: UserLoginRequest):

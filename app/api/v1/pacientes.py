@@ -100,7 +100,8 @@ async def create_paciente(
             "name": f"{patient_data.nombre} {patient_data.apellido}",
             "role": "paciente",
             "contrasenia": hashed_password,  # Store hashed password securely
-            "google_id": None
+            "google_id": None,
+            "must_change_password": True  # Force password change on first login for manually created patients
         }
         
         user_response = supabase.table("users").insert(user_data).execute()

@@ -297,6 +297,7 @@ class UserProfileUpdate(BaseModel):
 class Token(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    must_change_password: Optional[bool] = None
 
 class TokenData(BaseModel):
     email: Optional[str] = None
@@ -597,5 +598,5 @@ class PasswordResetBody(BaseModel):
     new_password: str
 
 class ChangePasswordBody(BaseModel):
-    old_password: str
+    old_password: Optional[str] = None
     new_password: str

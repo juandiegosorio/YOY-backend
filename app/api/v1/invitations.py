@@ -313,7 +313,8 @@ async def register_invited_patient(
             "email": invitation['email'],
             "name": f"{registration_data.nombre} {registration_data.apellido}",
             "role": "paciente",
-            "contrasenia": hashed_password
+            "contrasenia": hashed_password,
+            "must_change_password": False  # Invited patients set their own password, so no need to force change
         }
         
         user_response = supabase.table("users").insert(user_data).execute()
