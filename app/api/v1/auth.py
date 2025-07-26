@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, status, Body
 from fastapi.security import OAuth2PasswordBearer
 from google.oauth2 import id_token # Keep for now, might remove if not used elsewhere
 from google.auth.transport import requests as google_auth_requests # Renamed to avoid conflict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+datetime.now(timezone.utc)
 from jose import JWTError, jwt
 from typing import Optional
 from shared.models.base import User, UserCreate, Token, TokenData 
@@ -11,6 +12,12 @@ from shared.config.settings import get_settings
 from pydantic import BaseModel
 import bcrypt
 import httpx # Added for making HTTP requests to Google API
+import secrets
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+from fastapi import BackgroundTasks
+from shared.models.base import PasswordResetRequest, PasswordResetBody, ChangePasswordBody
 
 class GoogleAuthRequest(BaseModel):
     token: str # This will be the Google Access Token
@@ -356,6 +363,103 @@ async def _register_user_with_email(user_data: UserRegisterRequest):
             detail="Failed to create user account."
         )
 
+async def send_password_reset_email(email: str, token: str):
+    reset_link = f"{settings.frontend_url}/reset-password?token={token}"
+    subject = "Restablecer contraseña - JOY"
+    html_body = f"""
+    <html><body>
+    <h2>Restablecer tu contraseña</h2>
+    <p>Haz clic en el siguiente enlace para restablecer tu contraseña. Este enlace es válido por 1 hora y solo puede usarse una vez.</p>
+    <a href='{reset_link}'>Restablecer contraseña</a>
+    <p>Si no solicitaste este cambio, ignora este correo.</p>
+    </body></html>
+    """
+    text_body = f"Restablece tu contraseña: {reset_link}\nSi no solicitaste esto, ignora este correo."
+    if not settings.smtp_username or not settings.smtp_password:
+        print(f"=== PASSWORD RESET EMAIL (SMTP NOT CONFIGURED) ===\nTO: {email}\nLINK: {reset_link}\n==============================================")
+        return
+    msg = MIMEMultipart('alternative')
+    msg['From'] = f"{settings.smtp_from_name} <{settings.smtp_username}>"
+    msg['To'] = email
+    msg['Subject'] = subject
+    msg.attach(MIMEText(text_body, 'plain', 'utf-8'))
+    msg.attach(MIMEText(html_body, 'html', 'utf-8'))
+    with smtplib.SMTP(settings.smtp_server, settings.smtp_port) as server:
+        server.starttls()
+        server.login(settings.smtp_username, settings.smtp_password)
+        server.send_message(msg)
+
+@router.post("/request-password-reset")
+async def request_password_reset(data: PasswordResetRequest, background_tasks: BackgroundTasks):
+    user_resp = supabase.table("users").select("id, email").eq("email", data.email).execute()
+    if user_resp.data:
+        user = user_resp.data[0]
+        token = secrets.token_urlsafe(48)
+        expires_at = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()        
+        supabase.table("password_reset_tokens").insert({
+            "user_id": user['id'],
+            "token": token,
+            "expires_at": expires_at,
+            "used": False
+        }).execute()
+        background_tasks.add_task(send_password_reset_email, user['email'], token)
+    # Always return 200 for security
+    return {"message": "If the email exists, a reset link has been sent."}
+
+@router.get("/verify-reset-token")
+async def verify_reset_token(token: str):
+    resp = supabase.table("password_reset_tokens").select("id, user_id, expires_at, used").eq("token", token).execute()
+    if not resp.data:
+        raise HTTPException(status_code=400, detail="Invalid token")
+    record = resp.data[0]
+    if record['used']:
+        raise HTTPException(status_code=400, detail="Token already used")
+    expires_at = datetime.fromisoformat(record['expires_at'])
+    # If expires_at is naive, make it UTC; if it's already aware, do nothing
+    if expires_at.tzinfo is None or expires_at.tzinfo.utcoffset(expires_at) is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Token expired")
+    return {"valid": True}
+
+@router.post("/reset-password")
+async def reset_password(data: PasswordResetBody):
+    resp = supabase.table("password_reset_tokens").select("id, user_id, expires_at, used").eq("token", data.token).execute()
+    if not resp.data:
+        raise HTTPException(status_code=400, detail="Invalid token")
+    record = resp.data[0]
+    if record['used']:
+        raise HTTPException(status_code=400, detail="Token already used")
+    expires_at = datetime.fromisoformat(record['expires_at'])
+    # If expires_at is naive, make it UTC; if it's already aware, do nothing
+    if expires_at.tzinfo is None or expires_at.tzinfo.utcoffset(expires_at) is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Token expired")
+    
+    # Mark token as used immediately for security, regardless of success/failure
+    supabase.table("password_reset_tokens").update({"used": True}).eq("id", record['id']).execute()
+    
+    try:
+        hashed = bcrypt.hashpw(data.new_password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+        supabase.table("users").update({"contrasenia": hashed, "must_change_password": False}).eq("id", record['user_id']).execute()
+        return {"message": "Password reset successful"}
+    except Exception as e:
+        # Token is already marked as used, so user will need to request a new one
+        raise HTTPException(status_code=500, detail="Password reset failed. Please request a new reset link.")
+
+@router.post("/change-password")
+async def change_password(data: ChangePasswordBody, current_user: dict = Depends(get_current_user)):
+    user = current_user
+    if not bcrypt.checkpw(data.old_password.encode('utf-8'), user['contrasenia'].encode('utf-8')):
+        raise HTTPException(status_code=401, detail="Incorrect current password")
+    hashed = bcrypt.hashpw(data.new_password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    update_data = {"contrasenia": hashed}
+    if user['role'] == 'paciente':
+        update_data["must_change_password"] = False
+    supabase.table("users").update(update_data).eq("id", user['id']).execute()
+    return {"message": "Password changed successfully"}
+
 @router.post("/login/patient", response_model=Token)
 async def login_patient(form_data: UserLoginRequest):
     # Get user from database
@@ -365,9 +469,7 @@ async def login_patient(form_data: UserLoginRequest):
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found"
         )
-    
     user = response.data[0]
-    
     # Verify password
     stored_password = user.get("contrasenia")
     if not stored_password or not bcrypt.checkpw(form_data.contrasenia.encode('utf-8'), stored_password.encode('utf-8')):
@@ -375,12 +477,14 @@ async def login_patient(form_data: UserLoginRequest):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password"
         )
-
     # Create access token
     access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     access_token = create_access_token(
-        data={"sub": user['email'], "user_id": user['id'], "role": user['role']}, # Include user_id and role
+        data={"sub": user['email'], "user_id": user['id'], "role": user['role']},
         expires_delta=access_token_expires
     )
-    
-    return {"access_token": access_token, "token_type": "bearer"}
+    # Return must_change_password for patients
+    resp = {"access_token": access_token, "token_type": "bearer"}
+    if user.get('role') == 'paciente':
+        resp['must_change_password'] = user.get('must_change_password', False)
+    return resp

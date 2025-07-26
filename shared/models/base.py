@@ -587,4 +587,15 @@ class TaskStartResponse(BaseModel):
     message: str
     draft_id: str
     task_id: Optional[str] = None
-    job_id: Optional[str] = None 
+    job_id: Optional[str] = None
+
+class PasswordResetRequest(BaseModel):
+    email: str
+
+class PasswordResetBody(BaseModel):
+    token: str
+    new_password: str
+
+class ChangePasswordBody(BaseModel):
+    old_password: str
+    new_password: str
