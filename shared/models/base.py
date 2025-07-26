@@ -31,6 +31,8 @@ class TipoSesionCustom(BaseModel):
 
 class PacienteBase(BaseModel):
     user_id: str  # Foreign key to users table
+    telefono: Optional[str] = None  # Patient phone number
+    fecha_nacimiento: Optional[str] = None  # Patient birth date
     fecha_ingreso: Optional[str] = None  # When they started therapy
     estado_terapia: Optional[str] = "activo"  # 'activo', 'pausado', 'completado', 'inactivo'
     notas_terapeuticas: Optional[str] = None  # Private therapist notes
@@ -68,6 +70,8 @@ class UnifiedPatientCreate(BaseModel):
     ha_hecho_constelaciones: Optional[bool] = None
     propuesta_terapia: Optional[str] = None
     tipo_servicio: Optional[str] = None
+    telefono: Optional[str] = None  # Patient phone number for paciente table
+    fecha_nacimiento: Optional[str] = None  # Patient birth date
     
     # Therapy-specific information (will go to paciente table)
     fecha_ingreso: Optional[str] = None
@@ -107,6 +111,10 @@ class UnifiedPatientDisplay(BaseModel):
     propuesta_terapia: Optional[str] = None
     tipo_servicio: Optional[str] = None
     telefono_paciente: Optional[str] = None
+    
+    # Personal information from paciente table
+    telefono: Optional[str] = None  # Patient phone number
+    fecha_nacimiento: Optional[str] = None  # Patient birth date
     
     # Therapy-specific information from paciente table
     fecha_ingreso: Optional[str] = None

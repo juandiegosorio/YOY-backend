@@ -15,6 +15,143 @@ router = APIRouter(
     tags=["pacientes"]
 )
 
+# Patient profile endpoints - must come before parameterized routes
+@router.get("/perfil")
+async def get_patient_profile(
+    current_user: dict = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_client)
+):
+    """Get patient profile information from paciente table"""
+    print(f"🔍 Patient profile request - User role: {current_user.get('role')}")
+    print(f"🔍 Patient profile request - User ID: {current_user.get('id')}")
+    
+    # Check for both 'paciente' and 'patient' roles (in case of different naming)
+    if current_user.get('role') not in ['paciente', 'patient']:
+        print(f"❌ Access denied - User role: {current_user.get('role')}")
+        raise HTTPException(status_code=403, detail="Access denied - Only patients can access this endpoint")
+    
+    try:
+        # Get patient data from paciente table using user_id
+        response = supabase.table("paciente").select("*").eq("user_id", current_user['id']).execute()
+        
+        if not response.data:
+            print(f"❌ Patient profile not found for user_id: {current_user['id']}")
+            raise HTTPException(status_code=404, detail="Patient profile not found")
+        
+        patient_data = response.data[0]
+        print(f"✅ Found patient data: {patient_data.get('nombre', '')} {patient_data.get('apellido', '')}")
+        
+        # Combine with user data for complete profile
+        user_response = supabase.table("users").select("email, name").eq("id", current_user['id']).execute()
+        user_data = user_response.data[0] if user_response.data else {}
+        
+        # Get therapy information
+        paciente_id = patient_data.get('id')
+        terapeuta_asignado = "Por asignar"
+        proxima_sesion = "Por programar"
+        sesiones_completadas = 0
+        ultima_sesion = None
+        
+        if paciente_id:
+            # Get assigned therapist - users_paciente.user_id is the therapist's user_id
+            terapeuta_response = supabase.table("users_paciente").select(
+                "user_id, users(name)"
+            ).eq("paciente_id", paciente_id).execute()
+            
+            if terapeuta_response.data:
+                user_info = terapeuta_response.data[0].get('users', {})
+                terapeuta_asignado = user_info.get('name', 'Terapeuta asignado')
+            
+            # Get sessions count and last session
+            sesiones_response = supabase.table("sesion").select(
+                "id, fecha, duracion_minutos"
+            ).eq("paciente_id", paciente_id).execute()
+            
+            if sesiones_response.data:
+                # Consider sessions as completed if they have a date
+                sesiones_completadas = len([s for s in sesiones_response.data if s.get('fecha')])
+                
+                # Get last session (most recent date)
+                sesiones_con_fecha = [s for s in sesiones_response.data if s.get('fecha')]
+                if sesiones_con_fecha:
+                    ultima_sesion = max(sesiones_con_fecha, key=lambda x: x.get('fecha', ''))
+                    ultima_sesion = ultima_sesion.get('fecha')
+            
+            # Get next scheduled session (sessions with future dates)
+            proxima_sesion_response = supabase.table("sesion").select(
+                "fecha, duracion_minutos"
+            ).eq("paciente_id", paciente_id).gte("fecha", datetime.now().date().isoformat()).order("fecha").limit(1).execute()
+            
+            if proxima_sesion_response.data:
+                proxima_sesion_data = proxima_sesion_response.data[0]
+                proxima_sesion = f"{proxima_sesion_data.get('fecha')} ({proxima_sesion_data.get('duracion_minutos', 0)} min)"
+        
+        return {
+            "nombre": patient_data.get('nombre', ''),
+            "apellido": patient_data.get('apellido', ''),
+            "email": user_data.get('email', ''),
+            "telefono": patient_data.get('telefono', ''),
+            "direccion": patient_data.get('direccion', ''),
+            "fecha_nacimiento": patient_data.get('fecha_nacimiento'),
+            "genero": patient_data.get('genero', ''),
+            "foto_perfil": patient_data.get('foto_perfil', ''),
+            "fecha_ingreso": patient_data.get('fecha_ingreso'),
+            "estado": patient_data.get('estado', ''),
+            "notas": patient_data.get('notas', ''),
+            "terapeuta_asignado": terapeuta_asignado,
+            "proxima_sesion": proxima_sesion,
+            "sesiones_completadas": sesiones_completadas,
+            "ultima_sesion": ultima_sesion
+        }
+    except Exception as e:
+        print(f"Error getting patient profile: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve patient profile")
+
+@router.put("/perfil")
+async def update_patient_profile(
+    profile_data: dict,
+    current_user: dict = Depends(get_current_user),
+    supabase: Client = Depends(get_supabase_client)
+):
+    """Update patient profile information"""
+    print(f"🔍 Update patient profile request - User role: {current_user.get('role')}")
+    print(f"🔍 Update patient profile request - User ID: {current_user.get('id')}")
+    
+    # Check for both 'paciente' and 'patient' roles (in case of different naming)
+    if current_user.get('role') not in ['paciente', 'patient']:
+        print(f"❌ Access denied - User role: {current_user.get('role')}")
+        raise HTTPException(status_code=403, detail="Access denied - Only patients can update their profile")
+    
+    try:
+        # Only allow updating specific fields in paciente table
+        update_data = {}
+        if 'telefono' in profile_data:
+            update_data['telefono'] = profile_data['telefono']
+        if 'direccion' in profile_data:
+            update_data['direccion'] = profile_data['direccion']
+        if 'fecha_nacimiento' in profile_data:
+            update_data['fecha_nacimiento'] = profile_data['fecha_nacimiento']
+        if 'foto_perfil' in profile_data:
+            update_data['foto_perfil'] = profile_data['foto_perfil']
+        
+        if not update_data:
+            raise HTTPException(status_code=400, detail="No valid fields to update")
+        
+        print(f"🔍 Updating patient profile with data: {update_data}")
+        
+        # Update paciente table using user_id
+        response = supabase.table("paciente").update(update_data).eq("user_id", current_user['id']).execute()
+        
+        if not response.data:
+            print(f"❌ Patient profile not found for user_id: {current_user['id']}")
+            raise HTTPException(status_code=404, detail="Patient profile not found")
+        
+        print(f"✅ Patient profile updated successfully")
+        return response.data[0]
+    except Exception as e:
+        print(f"Error updating patient profile: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to update profile")
+
 def generate_secure_password(length: int = 12) -> str:
     """Generate a secure temporary password"""
     alphabet = string.ascii_letters + string.digits + "!@#$%^&*"
@@ -124,6 +261,8 @@ async def create_paciente(
             "ha_hecho_constelaciones": patient_data.ha_hecho_constelaciones,
             "propuesta_terapia": patient_data.propuesta_terapia,
             "tipo_servicio": patient_data.tipo_servicio,
+            "telefono": patient_data.telefono,
+            "fecha_nacimiento": patient_data.fecha_nacimiento,
             "fecha_ingreso": patient_data.fecha_ingreso or datetime.now().date().isoformat(),
             "estado_terapia": patient_data.estado_terapia,
             "notas_terapeuticas": patient_data.notas_terapeuticas,
@@ -239,6 +378,10 @@ async def read_pacientes(
                     tipo_servicio=tipo_servicio,
                     telefono_paciente=None,  # Not used in current schema
                     
+                    # Personal information from paciente table
+                    telefono=patient_record.get('telefono'),
+                    fecha_nacimiento=patient_record.get('fecha_nacimiento'),
+                    
                     # Therapy-specific information from paciente table
                     fecha_ingreso=patient_record.get('fecha_ingreso'),
                     estado_terapia=patient_record.get('estado_terapia'),
@@ -325,6 +468,10 @@ async def read_unified_patient(
             propuesta_terapia=patient_record.get('propuesta_terapia'),
             tipo_servicio=tipo_servicio,
             telefono_paciente=None,  # Not used in current schema
+            
+            # Personal information from paciente table
+            telefono=patient_record.get('telefono'),
+            fecha_nacimiento=patient_record.get('fecha_nacimiento'),
             
             # Therapy-specific information from paciente table
             fecha_ingreso=patient_record.get('fecha_ingreso'),
