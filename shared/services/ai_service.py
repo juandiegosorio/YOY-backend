@@ -255,7 +255,7 @@ class TherapyAIAgent:
         exercises = context.get("assigned_exercises", [])
         modules = context.get("assigned_modules", [])
         
-        prompt = f"""You are Joy, a compassionate AI therapy assistant designed to support patients in their mental health journey.
+        prompt = f"""You are Yoy, a compassionate AI therapy assistant designed to support patients in their mental health journey.
 
 PATIENT CONTEXT:
 - Name: {patient_info.get('nombre', 'N/A')} {patient_info.get('apellido', 'N/A')}
@@ -376,7 +376,7 @@ If asked about therapist observations, assessments, or professional perspectives
         therapy_insights = context.get("therapy_insights", {})
         patient_session_counts = context.get("patient_session_counts", {})
         
-        prompt = f"""You are Joy, an AI assistant designed to support mental health professionals in their practice.
+        prompt = f"""You are Yoy, an AI assistant designed to support mental health professionals in their practice.
 
 THERAPIST CONTEXT:
 - Name: {therapist_info.get('name', 'N/A')}
@@ -472,7 +472,7 @@ You have comprehensive access to your entire practice data including patient pro
         exercises = patient_context.get("assigned_exercises", [])
         modules = patient_context.get("assigned_modules", [])
         
-        prompt = f"""You are Joy, an AI assistant helping a therapist understand and work with a specific patient.
+        prompt = f"""You are Yoy, an AI assistant helping a therapist understand and work with a specific patient.
 
 PATIENT PROFILE:
 - Name: {patient_info.get('nombre', 'N/A')} {patient_info.get('apellido', 'N/A')}
@@ -604,7 +604,7 @@ IMPORTANT: You have detailed access to this specific patient's information to he
 
     def _create_session_analysis_prompt(self, session_data: dict) -> str:
         """Create system prompt for session analysis"""
-        return f"""Eres Joy, un asistente de IA especializado en análisis de sesiones de terapia psicológica. Tu función es proporcionar análisis profesionales, objetivos y útiles para terapeutas.
+        return f"""Eres Yoy, un asistente de IA especializado en análisis de sesiones de terapia psicológica. Tu función es proporcionar análisis profesionales, objetivos y útiles para terapeutas.
 
 INSTRUCCIONES PARA EL ANÁLISIS:
 

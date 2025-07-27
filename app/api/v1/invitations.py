@@ -41,7 +41,7 @@ async def send_invitation_email(email: str, invitation_token: str, therapist_nam
         invitation_link = f"{settings.frontend_url}/register/invited?token={invitation_token}"
         
         # Email content
-        subject = f"Invitación a JOY - Terapia con {therapist_name}"
+        subject = f"Invitación a YOY - Terapia con {therapist_name}"
         
         # HTML email template
         html_body = f"""
@@ -49,14 +49,14 @@ async def send_invitation_email(email: str, invitation_token: str, therapist_nam
         <body style="font-family: Arial, sans-serif; margin: 0; padding: 20px; background-color: #f5f5f5;">
             <div style="max-width: 600px; margin: 0 auto; background-color: white; padding: 30px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1);">
                 <div style="text-align: center; margin-bottom: 30px;">
-                    <h1 style="color: #2563eb; margin: 0;">JOY</h1>
+                    <h1 style="color: #2563eb; margin: 0;">YOY</h1>
                     <p style="color: #6b7280; font-size: 16px;">Plataforma de Terapia</p>
                 </div>
                 
                 <h2 style="color: #1f2937;">¡Hola!</h2>
                 
                 <p style="color: #374151; font-size: 16px; line-height: 1.6;">
-                    Has sido invitado(a) por <strong>{therapist_name}</strong> a unirte a la plataforma JOY para tu proceso terapéutico.
+                    Has sido invitado(a) por <strong>{therapist_name}</strong> a unirte a la plataforma YOY para tu proceso terapéutico.
                 </p>
                 
                 <p style="color: #374151; font-size: 16px; line-height: 1.6;">
@@ -82,7 +82,7 @@ async def send_invitation_email(email: str, invitation_token: str, therapist_nam
                 
                 <p style="color: #9ca3af; font-size: 12px; text-align: center;">
                     Si no esperabas esta invitación, puedes ignorar este mensaje.<br>
-                    © 2024 JOY Platform. Todos los derechos reservados.
+                    © 2024 YOY Platform. Todos los derechos reservados.
                 </p>
             </div>
         </body>
@@ -93,7 +93,7 @@ async def send_invitation_email(email: str, invitation_token: str, therapist_nam
         text_body = f"""
         ¡Hola!
 
-        Has sido invitado(a) por {therapist_name} a unirte a la plataforma JOY para tu proceso terapéutico.
+        Has sido invitado(a) por {therapist_name} a unirte a la plataforma YOY para tu proceso terapéutico.
 
         Para crear tu cuenta, visita este enlace:
         {invitation_link}
@@ -103,7 +103,7 @@ async def send_invitation_email(email: str, invitation_token: str, therapist_nam
         Si no esperabas esta invitación, puedes ignorar este mensaje.
 
         Saludos,
-        El equipo de JOY
+        El equipo de YOY
         """
 
         # Check if SMTP is configured
@@ -118,7 +118,9 @@ async def send_invitation_email(email: str, invitation_token: str, therapist_nam
 
         # Send email via SMTP
         msg = MIMEMultipart('alternative')
-        msg['From'] = f"{settings.smtp_from_name} <{settings.smtp_username}>"
+        # This sets the "From" field of the email to show a friendly name and the sender's email address.
+        # For example, it will look like: "YOY Platform <noreply@example.com>"
+        msg['From'] = f"{settings.smtp_from_name} <{settings.smtp_from_email}>"
         msg['To'] = email
         msg['Subject'] = subject
 

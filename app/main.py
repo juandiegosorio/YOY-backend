@@ -28,7 +28,7 @@ from app.api.v1 import (
 )
 
 app = FastAPI(
-    title="JOY API",
+    title="YOY API",
     description="API para gestionar pacientes y sesiones de psicoterapia",
     version="1.0.0"
 )
@@ -75,4 +75,4 @@ handler = Mangum(app)
 
 @app.get("/")
 async def root():
-    return {"message": "Welcome to the JOY API"} 
+    return {"message": "Welcome to the YOY API"} 

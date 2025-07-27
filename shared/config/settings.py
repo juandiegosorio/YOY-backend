@@ -26,8 +26,9 @@ class Settings(BaseSettings):
     smtp_server: str = os.getenv("SMTP_SERVER", "smtp.gmail.com")
     smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
     smtp_username: str = os.getenv("SMTP_USERNAME", "")
+    smtp_from_email: str = os.getenv("SMTP_FROM_EMAIL", "")
     smtp_password: str = os.getenv("SMTP_PASSWORD", "")
-    smtp_from_name: str = os.getenv("SMTP_FROM_NAME", "JOY Platform")
+    smtp_from_name: str = os.getenv("SMTP_FROM_NAME", "YOY Platform")
     frontend_url: str = os.getenv("FRONTEND_URL", "http://localhost:5173")
     
     # AWS S3 settings

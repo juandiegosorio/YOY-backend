@@ -372,7 +372,7 @@ async def _register_user_with_email(user_data: UserRegisterRequest):
 
 async def send_password_reset_email(email: str, token: str):
     reset_link = f"{settings.frontend_url}/reset-password?token={token}"
-    subject = "Restablecer contraseña - JOY"
+    subject = "Restablecer contraseña - YOY"
     html_body = f"""
     <html><body>
     <h2>Restablecer tu contraseña</h2>
