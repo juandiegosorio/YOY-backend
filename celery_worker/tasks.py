@@ -231,7 +231,7 @@ def download_video_from_s3(s3_file_key: str) -> str:
             's3',
             aws_access_key_id=settings.aws_access_key_id,
             aws_secret_access_key=settings.aws_secret_access_key,
-            region_name=settings.aws_region or 'us-east-1'
+            region_name=settings.aws_region
         )
         
         # Generate presigned download URL
