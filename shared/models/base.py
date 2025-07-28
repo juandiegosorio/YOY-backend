@@ -261,6 +261,7 @@ class UserBase(BaseModel):
     google_id: Optional[str] = None  # Made optional for patient accounts
     role: str  # 'terapeuta' or 'paciente'
     contrasenia: Optional[str] = None
+    avatar_url: Optional[str] = None  # Profile picture URL from Google
     
     # Therapist-specific fields
     especialidad: Optional[str] = None

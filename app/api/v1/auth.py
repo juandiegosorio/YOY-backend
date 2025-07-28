@@ -109,6 +109,7 @@ async def google_login(request: GoogleAuthRequest):
         google_user_id = idinfo.get('sub')
         email = idinfo.get('email')
         name = idinfo.get('name')
+        avatar_url = idinfo.get('picture')  # Get profile picture URL
 
         if not all([google_user_id, email, name]):
             raise HTTPException(
@@ -129,7 +130,10 @@ async def google_login(request: GoogleAuthRequest):
                 existing_user = email_response.data[0]
                 # Link Google ID to existing user if not already linked
                 if not existing_user.get("google_id"):
-                    update_response = supabase.table("users").update({"google_id": google_user_id}).eq("id", existing_user["id"]).execute()
+                    update_data = {"google_id": google_user_id}
+                    if avatar_url:
+                        update_data["avatar_url"] = avatar_url
+                    update_response = supabase.table("users").update(update_data).eq("id", existing_user["id"]).execute()
                     if update_response.data:
                         user = update_response.data[0]
                     else:
@@ -192,6 +196,7 @@ async def google_register(request: GoogleAuthRequest):
         google_user_id = idinfo.get('sub')
         email = idinfo.get('email')
         name = idinfo.get('name')
+        avatar_url = idinfo.get('picture')  # Get profile picture URL
 
         if not all([google_user_id, email, name]):
             raise HTTPException(
@@ -235,7 +240,8 @@ async def google_register(request: GoogleAuthRequest):
                 "google_id": google_user_id,
                 "role": request.role,
                 "contrasenia": None, # No password for Google sign-in
-                "must_change_password": False  # Google users don't need to change password
+                "must_change_password": False,  # Google users don't need to change password
+                "avatar_url": avatar_url  # Store profile picture URL
             }
             try:
                 response = supabase.table("users").insert(new_user_payload).execute()

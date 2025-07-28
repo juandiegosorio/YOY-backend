@@ -42,7 +42,7 @@ async def get_patient_profile(
         print(f"✅ Found patient data: {patient_data.get('nombre', '')} {patient_data.get('apellido', '')}")
         
         # Combine with user data for complete profile
-        user_response = supabase.table("users").select("email, name").eq("id", current_user['id']).execute()
+        user_response = supabase.table("users").select("email, name, avatar_url").eq("id", current_user['id']).execute()
         user_data = user_response.data[0] if user_response.data else {}
         
         # Get therapy information
@@ -95,6 +95,7 @@ async def get_patient_profile(
             "fecha_nacimiento": patient_data.get('fecha_nacimiento'),
             "genero": patient_data.get('genero', ''),
             "foto_perfil": patient_data.get('foto_perfil', ''),
+            "avatar_url": user_data.get('avatar_url', ''),
             "fecha_ingreso": patient_data.get('fecha_ingreso'),
             "estado": patient_data.get('estado', ''),
             "notas": patient_data.get('notas', ''),
