@@ -331,6 +331,7 @@ async def register_invited_patient(
             "nombre": registration_data.nombre,
             "apellido": registration_data.apellido,
             "edad": registration_data.edad,
+            "fecha_nacimiento": registration_data.fecha_nacimiento,
             "estado_civil": registration_data.estado_civil,
             "profesion_ocupacion": registration_data.profesion_ocupacion,
             "nivel_escolaridad": registration_data.nivel_escolaridad,

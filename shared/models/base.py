@@ -461,6 +461,7 @@ class InvitedPatientRegistration(BaseModel):
     nombre: str
     apellido: str
     edad: Optional[int] = None
+    fecha_nacimiento: Optional[str] = None
     estado_civil: Optional[str] = None
     profesion_ocupacion: Optional[str] = None
     nivel_escolaridad: Optional[str] = None
