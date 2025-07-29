@@ -42,11 +42,8 @@ app.add_middleware(
         "http://localhost:8081", 
         "http://127.0.0.1:8080",
         "http://localhost:5173",
-        "https://de1f-191-156-4-71.ngrok-free.app",
-        "https://*.ngrok-free.app",
-        "https://*.ngrok.app",
-        "https://*.ngrok.io",
         "https://*.amazonaws.com",
+        "https://yoy.com.co"
     ],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
