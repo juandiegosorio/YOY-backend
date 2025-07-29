@@ -173,114 +173,115 @@ async def google_login(request: GoogleAuthRequest):
             detail="An unexpected error occurred during Google login"
         )
 
-@router.post("/google-register", response_model=Token)
-async def google_register(request: GoogleAuthRequest):
-    try:
-        # Use the access token to get user info from Google
-        async with httpx.AsyncClient() as client:
-            google_response = await client.get(
-                "https://www.googleapis.com/oauth2/v3/userinfo",
-                headers={"Authorization": f"Bearer {request.token}"}
-            )
-        
-        if google_response.status_code != 200:
-            print(f"Error fetching user info from Google: {google_response.text}")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Could not fetch user info from Google"
-            )
-        
-        idinfo = google_response.json()
+# Google registration endpoint temporarily disabled - only invited users can register
+# @router.post("/google-register", response_model=Token)
+# async def google_register(request: GoogleAuthRequest):
+#     try:
+#         # Use the access token to get user info from Google
+#         async with httpx.AsyncClient() as client:
+#             google_response = await client.get(
+#                 "https://www.googleapis.com/oauth2/v3/userinfo",
+#                 headers={"Authorization": f"Bearer {request.token}"}
+#             )
+#         
+#         if google_response.status_code != 200:
+#             print(f"Error fetching user info from Google: {google_response.text}")
+#             raise HTTPException(
+#                 status_code=status.HTTP_401_UNAUTHORIZED,
+#                 detail="Could not fetch user info from Google"
+#             )
+#         
+#         idinfo = google_response.json()
 
-        # 'sub' is the Google user ID, 'email' and 'name' should also be present
-        google_user_id = idinfo.get('sub')
-        email = idinfo.get('email')
-        name = idinfo.get('name')
-        avatar_url = idinfo.get('picture')  # Get profile picture URL
+#         # 'sub' is the Google user ID, 'email' and 'name' should also be present
+#         google_user_id = idinfo.get('sub')
+#         email = idinfo.get('email')
+#         name = idinfo.get('name')
+#         avatar_url = idinfo.get('picture')  # Get profile picture URL
 
-        if not all([google_user_id, email, name]):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Missing user information from Google token"
-            )
+#         if not all([google_user_id, email, name]):
+#             raise HTTPException(
+#                 status_code=status.HTTP_400_BAD_REQUEST,
+#                 detail="Missing user information from Google token"
+#             )
 
-        # Check if user already exists by Google ID
-        response = supabase.table("users").select("*").eq("google_id", google_user_id).execute()
-        
-        if response.data:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="User already exists. Please login instead."
-            )
+#         # Check if user already exists by Google ID
+#         response = supabase.table("users").select("*").eq("google_id", google_user_id).execute()
+#         
+#         if response.data:
+#             raise HTTPException(
+#                 status_code=status.HTTP_400_BAD_REQUEST,
+#                 detail="User already exists. Please login instead."
+#             )
 
-        # Check if user exists with this email but different google_id
-        email_response = supabase.table("users").select("*").eq("email", email).execute()
-        if email_response.data:
-            existing_user = email_response.data[0]
-            if not existing_user.get("google_id"):
-                # Link Google ID to existing email-registered user
-                updated_user_data = {"google_id": google_user_id}
-                if existing_user.get("role") != request.role:
-                    updated_user_data["role"] = request.role
-                
-                update_response = supabase.table("users").update(updated_user_data).eq("id", existing_user["id"]).execute()
-                if not update_response.data:
-                    raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to link Google account.")
-                user = update_response.data[0]
-            else:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Email already registered with Google. Please login instead."
-                )
-        else:
-            # Create new user
-            new_user_payload = {
-                "email": email,
-                "name": name,
-                "google_id": google_user_id,
-                "role": request.role,
-                "contrasenia": None, # No password for Google sign-in
-                "must_change_password": False,  # Google users don't need to change password
-                "avatar_url": avatar_url  # Store profile picture URL
-            }
-            try:
-                response = supabase.table("users").insert(new_user_payload).execute()
-                if not response.data:
-                    raise HTTPException(
-                        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                        detail="Failed to create user"
-                    )
-                user = response.data[0]
-            except Exception as e:
-                print(f"Error creating user: {str(e)}")
-                # Check if it's a unique constraint violation for email
-                if "unique constraint" in str(e) and "users_email_key" in str(e):
-                     raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Email {email} already registered. Try logging in."
-                    )
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail="Failed to create user"
-                )
+#         # Check if user exists with this email but different google_id
+#         email_response = supabase.table("users").select("*").eq("email", email).execute()
+#         if email_response.data:
+#             existing_user = email_response.data[0]
+#             if not existing_user.get("google_id"):
+#                 # Link Google ID to existing email-registered user
+#                 updated_user_data = {"google_id": google_user_id}
+#                 if existing_user.get("role") != request.role:
+#                     updated_user_data["role"] = request.role
+#                 
+#                 update_response = supabase.table("users").update(updated_user_data).eq("id", existing_user["id"]).execute()
+#                 if not update_response.data:
+#                     raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to link Google account.")
+#                 user = update_response.data[0]
+#             else:
+#                 raise HTTPException(
+#                     status_code=status.HTTP_400_BAD_REQUEST,
+#                     detail="Email already registered with Google. Please login instead."
+#                 )
+#         else:
+#             # Create new user
+#             new_user_payload = {
+#                 "email": email,
+#                 "name": name,
+#                 "google_id": google_user_id,
+#                 "role": request.role,
+#                 "contrasenia": None, # No password for Google sign-in
+#                 "must_change_password": False,  # Google users don't need to change password
+#                 "avatar_url": avatar_url  # Store profile picture URL
+#             }
+#             try:
+#                 response = supabase.table("users").insert(new_user_payload).execute()
+#                 if not response.data:
+#                     raise HTTPException(
+#                         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+#                         detail="Failed to create user"
+#                 )
+#                 user = response.data[0]
+#             except Exception as e:
+#                 print(f"Error creating user: {str(e)}")
+#                 # Check if it's a unique constraint violation for email
+#                 if "unique constraint" in str(e) and "users_email_key" in str(e):
+#                      raise HTTPException(
+#                         status_code=status.HTTP_400_BAD_REQUEST,
+#                         detail=f"Email {email} already registered. Try logging in."
+#                     )
+#                 raise HTTPException(
+#                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+#                     detail="Failed to create user"
+#                 )
 
-        # Create access token for our application
-        access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-        access_token = create_access_token(
-            data={"sub": user['email'], "user_id": user['id'], "role": user['role']},
-            expires_delta=access_token_expires
-        )
-        
-        return {"access_token": access_token, "token_type": "bearer"}
+#         # Create access token for our application
+#         access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+#         access_token = create_access_token(
+#             data={"sub": user['email'], "user_id": user['id'], "role": user['role']},
+#             expires_delta=access_token_expires
+#         )
+#         
+#         return {"access_token": access_token, "token_type": "bearer"}
 
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        print(f"Unexpected error in Google register: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="An unexpected error occurred during Google registration"
-        )
+#     except HTTPException as e:
+#         raise e
+#     except Exception as e:
+#         print(f"Unexpected error in Google register: {str(e)}")
+#         raise HTTPException(
+#             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+#             detail="An unexpected error occurred during Google registration"
+#         )
 
 # Keep the old endpoint for backward compatibility (optional)
 @router.post("/google", response_model=Token)
@@ -308,22 +309,23 @@ class UserLoginRequest(BaseModel):
     email: str
     contrasenia: str # Password
 
-@router.post("/register/patient", response_model=Token)
-async def register_patient(user_data: UserRegisterRequest):
-    # Force role to be patient for this endpoint
-    user_data.role = "paciente"
-    return await _register_user_with_email(user_data)
+# Public registration endpoints temporarily disabled - only invited users can register
+# @router.post("/register/patient", response_model=Token)
+# async def register_patient(user_data: UserRegisterRequest):
+#     # Force role to be patient for this endpoint
+#     user_data.role = "paciente"
+#     return await _register_user_with_email(user_data)
 
-@router.post("/register/therapist", response_model=Token)
-async def register_therapist(user_data: UserRegisterRequest):
-    # Force role to be therapist for this endpoint
-    user_data.role = "terapeuta"
-    return await _register_user_with_email(user_data)
+# @router.post("/register/therapist", response_model=Token)
+# async def register_therapist(user_data: UserRegisterRequest):
+#     # Force role to be therapist for this endpoint
+#     user_data.role = "terapeuta"
+#     return await _register_user_with_email(user_data)
 
-@router.post("/register", response_model=Token)
-async def register_user(user_data: UserRegisterRequest):
-    # Generic registration endpoint that accepts any role
-    return await _register_user_with_email(user_data)
+# @router.post("/register", response_model=Token)
+# async def register_user(user_data: UserRegisterRequest):
+#     # Generic registration endpoint that accepts any role
+#     return await _register_user_with_email(user_data)
 
 async def _register_user_with_email(user_data: UserRegisterRequest):
     """Internal function to handle email registration logic"""
