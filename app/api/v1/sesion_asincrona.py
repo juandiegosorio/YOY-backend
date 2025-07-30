@@ -166,9 +166,8 @@ async def get_patient_drafts(
                 draft_response = create_progreso_response(row)
                 drafts.append(draft_response)
             except Exception as e:
-                print(f"Error creating progreso response for row {row}: {str(e)}")
-                # Log the problematic row for debugging
-                print(f"Problematic row: {row}")
+                        # Error creating progreso response for row
+        # Log the problematic row for debugging
                 raise e
         
         return BorradorListResponse(borradores=drafts, total=len(drafts))
@@ -273,11 +272,11 @@ async def delete_session_draft(
             from .aws_bucket import delete_s3_object_direct
             success = delete_s3_object_direct(s3_file_key, current_user["id"], current_user["role"])
             if success:
-                print(f"Successfully deleted S3 video: {s3_file_key}")
+                pass  # Successfully deleted S3 video
             else:
-                print(f"Failed to delete S3 video: {s3_file_key}")
+                pass  # Failed to delete S3 video
         elif s3_file_key and preserve_video:
-            print(f"Preserving S3 video: {s3_file_key} (draft deleted but video kept for saved session)")
+            pass  # Preserving S3 video (draft deleted but video kept for saved session)
 
         return {"message": "Session draft deleted successfully" + (" (video preserved)" if preserve_video else " (video deleted)")}
     except Exception as e:
@@ -322,7 +321,7 @@ async def start_transcription(
 ):
     """Start background video transcription for a draft"""
     try:
-        print(f"🔍 Starting transcription for draft: {draft_id}")
+        # Starting transcription for draft
         
         # Get draft data to validate and extract video info
         result = supabase.table("sesion_borrador_temporal").select("*").eq(
@@ -331,7 +330,7 @@ async def start_transcription(
             "terapeuta_id", current_user['id']
         ).execute()
         
-        print(f"📊 Database result: {len(result.data) if result.data else 0} records found")
+        # Database result
         
         if not result.data:
             raise HTTPException(status_code=404, detail="Session draft not found")
@@ -340,8 +339,7 @@ async def start_transcription(
         video_info = draft_data.get('archivo_video_info', {})
         datos_sesion = draft_data.get('datos_sesion', {})
         
-        print(f"📹 Video info keys: {list(video_info.keys())}")
-        print(f"📋 Datos sesion keys: {list(datos_sesion.keys())}")
+        # Video info and datos sesion keys
         
         # Check if video is uploaded to S3
         s3_url = video_info.get('video_url')
@@ -352,20 +350,19 @@ async def start_transcription(
             # Extract file key from path: /aws-s3/files/therapist_id/patient_id/filename.mp4
             s3_file_key = s3_url.replace('/aws-s3/files/', '')
         
-        print(f"🌐 S3 URL: {s3_url}")
-        print(f"🗝️ S3 File Key: {s3_file_key}")
+        # S3 URL and File Key
         
         if not s3_url or not s3_file_key:
             raise HTTPException(status_code=400, detail="No video uploaded to S3 for transcription")
             
         # Get number of speakers
         num_voces = datos_sesion.get('num_voces', 2)
-        print(f"🎤 Number of speakers: {num_voces}")
+        # Number of speakers
         
         # Start background transcription task
-        print(f"🚀 Dispatching task to Celery...")
+        # Dispatching task to Celery
         task = transcribe_video.delay(draft_id, s3_file_key, s3_url, num_voces)
-        print(f"✅ Task dispatched with ID: {task.id}")
+        # Task dispatched
         
         return TaskStartResponse(
             message="Transcription started in background", 
@@ -376,8 +373,7 @@ async def start_transcription(
     except HTTPException:
         raise
     except Exception as e:
-        print(f"❌ Error in start_transcription: {str(e)}")
-        print(f"❌ Error type: {type(e).__name__}")
+        # Error in start_transcription
         import traceback
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Error starting transcription: {str(e)}")

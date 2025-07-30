@@ -80,6 +80,12 @@ class UnifiedPatientCreate(BaseModel):
     objetivos_terapia: Optional[str] = None
     plan_tratamiento: Optional[str] = None
 
+    @validator('fecha_nacimiento', pre=True)
+    def validate_fecha_nacimiento(cls, v):
+        if v is None or (isinstance(v, str) and v.strip() == ""):
+            return None
+        return v
+
 # Response model for patient creation with login credentials
 class PatientCreationResponse(BaseModel):
     patient_id: str
@@ -460,6 +466,7 @@ class InvitedPatientRegistration(BaseModel):
     # Patient personal information
     nombre: str
     apellido: str
+    telefono: str
     edad: Optional[int] = None
     fecha_nacimiento: Optional[str] = None
     estado_civil: Optional[str] = None

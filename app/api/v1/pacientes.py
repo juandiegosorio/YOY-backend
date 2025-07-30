@@ -248,27 +248,34 @@ async def create_paciente(
         
         created_user = user_response.data[0]
         
+        # Clean up data - convert empty strings to None for optional fields
+        def clean_field(value):
+            if isinstance(value, str) and value.strip() == "":
+                return None
+            return value
+
         # Create patient record with all personal information
         patient_record_data = {
             "user_id": created_user['id'],
+            "email": patient_data.email,  # Store email in paciente table too
             "nombre": patient_data.nombre,
             "apellido": patient_data.apellido,
             "edad": patient_data.edad,
-            "estado_civil": patient_data.estado_civil,
-            "profesion_ocupacion": patient_data.profesion_ocupacion,
-            "nivel_escolaridad": patient_data.nivel_escolaridad,
+            "estado_civil": clean_field(patient_data.estado_civil),
+            "profesion_ocupacion": clean_field(patient_data.profesion_ocupacion),
+            "nivel_escolaridad": clean_field(patient_data.nivel_escolaridad),
             "ha_hecho_terapia": patient_data.ha_hecho_terapia,
             "ha_hecho_psicodelicos": patient_data.ha_hecho_psicodelicos,
             "ha_hecho_constelaciones": patient_data.ha_hecho_constelaciones,
-            "propuesta_terapia": patient_data.propuesta_terapia,
+            "propuesta_terapia": clean_field(patient_data.propuesta_terapia),
             "tipo_servicio": patient_data.tipo_servicio,
             "telefono": patient_data.telefono,
-            "fecha_nacimiento": patient_data.fecha_nacimiento,
+            "fecha_nacimiento": clean_field(patient_data.fecha_nacimiento),
             "fecha_ingreso": patient_data.fecha_ingreso or datetime.now().date().isoformat(),
             "estado_terapia": patient_data.estado_terapia,
-            "notas_terapeuticas": patient_data.notas_terapeuticas,
-            "objetivos_terapia": patient_data.objetivos_terapia,
-            "plan_tratamiento": patient_data.plan_tratamiento,
+            "notas_terapeuticas": clean_field(patient_data.notas_terapeuticas),
+            "objetivos_terapia": clean_field(patient_data.objetivos_terapia),
+            "plan_tratamiento": clean_field(patient_data.plan_tratamiento),
             "total_sesiones": 0,
             "total_tiempo_minutos": 0,
             "ultima_sesion": None,

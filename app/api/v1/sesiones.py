@@ -77,10 +77,10 @@ def format_transcript_as_script(elevenlabs_response: ElevenLabsResponse) -> List
                 text=current_segment_text.strip()
             ))
         
-        print(f"✅ Script formatting completed: {len(segments)} segments, {len(speaker_map)} speakers")
+        # Script formatting completed
         return segments
     except Exception as e:
-        print(f"❌ Script formatting error: {str(e)}")
+        # Script formatting error
         return []
 
 def format_script_segments_as_text(script_segments: List[ScriptSegment]) -> str:
@@ -96,7 +96,7 @@ def format_script_segments_as_text(script_segments: List[ScriptSegment]) -> str:
         
         return "\n\n".join(formatted_lines)
     except Exception as e:
-        print(f"❌ Error formatting script segments as text: {str(e)}")
+        # Error formatting script segments as text
         return ""
 
 def format_time(seconds: float) -> str:
@@ -137,7 +137,7 @@ async def get_or_create_legacy_session_type(session_type: str, terapeuta_id: str
 def upload_to_google_drive(file_path: str, filename: str, folder_name: Optional[str] = None) -> tuple[str, str]:
     """Upload file to Google Drive and return (file_url, file_id)"""
     try:
-        print(f"🔑 Initializing Google Drive API...")
+        # Initializing Google Drive API
         
         # For now, we'll create a simple public sharing URL
         # In production, you would use proper Google Drive API with credentials
@@ -149,13 +149,11 @@ def upload_to_google_drive(file_path: str, filename: str, folder_name: Optional[
         file_id = f"temp_id_{int(time.time())}"
         file_url = f"https://drive.google.com/file/d/{file_id}/view"
         
-        print(f"✅ File 'uploaded' to Google Drive: {file_url}")
+        # File 'uploaded' to Google Drive
         return file_url, file_id
         
     except Exception as e:
-        print(f"❌ Google Drive upload error: {str(e)}")
-        print(f"❌ Error type: {type(e).__name__}")
-        print(f"❌ Full Google Drive traceback:")
+        # Google Drive upload error
         traceback.print_exc()
         
         error_detail = str(e) if str(e) else f"Unknown {type(e).__name__} error occurred"
@@ -166,9 +164,9 @@ def cleanup_temp_file(file_path: str):
     try:
         if os.path.exists(file_path):
             os.unlink(file_path)
-            print(f"✅ Cleaned up temp file: {file_path}")
+            # Cleaned up temp file
     except Exception as e:
-        print(f"❌ Failed to cleanup temp file {file_path}: {str(e)}")
+        pass  # Failed to cleanup temp file
 
 async def download_video_from_s3(s3_file_key: str, current_user: dict) -> str:
     """Download video from S3 and return temporary file path"""
@@ -190,7 +188,7 @@ async def download_video_from_s3(s3_file_key: str, current_user: dict) -> str:
             ExpiresIn=3600  # 1 hour
         )
         
-        print(f"📥 Downloading video from S3: {s3_file_key}")
+        # Downloading video from S3
         
         # Create temporary file
         temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.mp4')
@@ -206,12 +204,12 @@ async def download_video_from_s3(s3_file_key: str, current_user: dict) -> str:
                 f.write(chunk)
         
         file_size = os.path.getsize(temp_file_path)
-        print(f"✅ Downloaded video from S3, size: {file_size} bytes")
+        # Downloaded video from S3
         
         return temp_file_path
         
     except Exception as e:
-        print(f"❌ S3 download error: {str(e)}")
+        # S3 download error
         raise HTTPException(status_code=500, detail=f"Failed to download video from S3: {str(e)}")
 
 @router.post("/upload-and-transcribe", response_model=VideoUploadResponse)
@@ -225,7 +223,7 @@ async def upload_and_transcribe_video(
     """Upload video file, transcribe it with ElevenLabs, and upload to Google Drive"""
     temp_file_path = None
     try:
-        print(f"👥 Number of speakers specified: {num_voces}")
+        # Number of speakers specified
         settings = get_settings()
         
         if not settings.elevenlabs_api_key:
@@ -240,7 +238,7 @@ async def upload_and_transcribe_video(
         temp_file_path = temp_file.name
         temp_file.close()
         
-        print(f"📁 Created temp file: {temp_file_path}")
+        # Created temp file
         
         # Save uploaded file to temporary location
         with open(temp_file_path, 'wb') as f:
@@ -248,10 +246,10 @@ async def upload_and_transcribe_video(
             f.write(content)
         
         file_size = os.path.getsize(temp_file_path)
-        print(f"✅ File saved, size: {file_size} bytes")
+        # File saved
         
         # Start transcription and upload simultaneously
-        print(f"🚀 Starting parallel transcription (num_speakers={num_voces}) and upload...")
+        # Starting parallel transcription and upload
         start_time = time.time()
         
         # Create tasks for parallel execution
@@ -287,7 +285,7 @@ async def upload_and_transcribe_video(
         transcript, (drive_url, file_id) = await asyncio.gather(transcription_task, upload_task)
         
         processing_time = time.time() - start_time
-        print(f"✅ Both tasks completed in {processing_time:.2f} seconds")
+        # Both tasks completed
         
         # Schedule cleanup of temporary file
         background_tasks.add_task(cleanup_temp_file, temp_file_path)
@@ -301,9 +299,7 @@ async def upload_and_transcribe_video(
         )
         
     except Exception as e:
-        print(f"❌ Upload and transcribe error: {str(e)}")
-        print(f"❌ Error type: {type(e).__name__}")
-        print(f"❌ Full traceback:")
+        # Upload and transcribe error
         traceback.print_exc()
         
         # Cleanup temp file if it exists
@@ -322,7 +318,7 @@ async def transcribe_uploaded_file(
     """Transcribe an uploaded video file using ElevenLabs"""
     temp_file_path = None
     try:
-        print(f"👥 Number of speakers specified: {num_voces}")
+        # Number of speakers specified
         settings = get_settings()
         
         if not settings.elevenlabs_api_key:

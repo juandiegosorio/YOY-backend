@@ -100,7 +100,7 @@ class TherapyAIAgent:
             }
             
         except Exception as e:
-            print(f"Error loading patient context: {e}")
+            # Error loading patient context
             return {"user_type": "patient", "error": str(e)}
     
     async def _load_therapist_context(self, therapist_id: str) -> Dict[str, Any]:
@@ -148,7 +148,7 @@ class TherapyAIAgent:
             
             # Debug log only if no sessions found
             if not sessions:
-                print(f"Warning: No sessions found for therapist {therapist_id}")
+                pass  # Warning: No sessions found for therapist
             
             # Get therapist's exercises and modules
             exercises_response = self.supabase.table("ejercicio").select("*").eq("terapeuta_id", therapist_id).execute()
@@ -211,7 +211,7 @@ class TherapyAIAgent:
             }
             
         except Exception as e:
-            print(f"Error loading therapist context: {e}")
+            # Error loading therapist context
             return {"user_type": "therapist", "error": str(e)}
     
     async def _analyze_query(self, state: AgentState) -> AgentState:
@@ -599,7 +599,7 @@ IMPORTANT: You have detailed access to this specific patient's information to he
             return response.content
             
         except Exception as e:
-            print(f"Error in session analysis: {e}")
+            # Error in session analysis
             return "Lo siento, hubo un error al generar el análisis de la sesión. Por favor intenta de nuevo."
 
     def _create_session_analysis_prompt(self, session_data: dict) -> str:

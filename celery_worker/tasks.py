@@ -33,7 +33,7 @@ supabase = get_supabase_client()
 def extract_audio_from_video(video_path: str) -> str:
     """Extract audio from video for transcription - much smaller file size"""
     try:
-        print(f"🎵 Extracting audio from video: {video_path}")
+        # Extracting audio from video
         
         # Create audio output path
         audio_path = tempfile.NamedTemporaryFile(delete=False, suffix='.mp3')
@@ -44,7 +44,7 @@ def extract_audio_from_video(video_path: str) -> str:
         audio = video.audio
         
         if audio is None:
-            print(f"❌ No audio track found in video")
+            # No audio track found in video
             video.close()
             return video_path
         
@@ -55,28 +55,28 @@ def extract_audio_from_video(video_path: str) -> str:
         
         # Check audio file size
         audio_size = os.path.getsize(audio_path.name) / (1024 * 1024)  # MB
-        print(f"✅ Audio extracted: {audio_size:.1f} MB")
+        # Audio extracted
         
         return audio_path.name
         
     except Exception as e:
-        print(f"❌ Audio extraction error: {str(e)}")
+        # Audio extraction error
         # Return original file if extraction fails
         return video_path
 
 def transcribe_video_with_elevenlabs_full(file_path: str, api_key: str, num_speakers: int = 2) -> ElevenLabsResponse:
     """Transcribe video using ElevenLabs and return full response with diarization"""
     try:
-        print(f"🔑 Initializing ElevenLabs client...")
+        # Initializing ElevenLabs client
         elevenlabs = ElevenLabs(api_key=api_key)
         
         # Extract audio for transcription (much smaller file)
         audio_path = extract_audio_from_video(file_path)
         use_audio = audio_path != file_path
         
-        print(f"📂 Opening file: {audio_path}")
+        # Opening file
         with open(audio_path, 'rb') as audio_file:
-            print(f"🎤 Calling ElevenLabs speech-to-text API with diarization (num_speakers={num_speakers})...")
+            # Calling ElevenLabs speech-to-text API with diarization
             transcript_obj = elevenlabs.speech_to_text.convert(
                 file=audio_file,
                 model_id="scribe_v1",
@@ -104,10 +104,7 @@ def transcribe_video_with_elevenlabs_full(file_path: str, api_key: str, num_spea
             words=words
         )
         
-        print(f"✅ Full transcription successful:")
-        print(f"   - Text length: {len(response.text)} characters")
-        print(f"   - Words count: {len(response.words)}")
-        print(f"   - Language: {response.language_code} ({response.language_probability:.2%} confidence)")
+                    # Full transcription successful
         
         # Clean up audio file if it was created
         if use_audio:
@@ -115,9 +112,7 @@ def transcribe_video_with_elevenlabs_full(file_path: str, api_key: str, num_spea
         
         return response
     except Exception as e:
-        print(f"❌ ElevenLabs transcription error: {str(e)}")
-        print(f"❌ Error type: {type(e).__name__}")
-        print(f"❌ Full ElevenLabs traceback:")
+        # ElevenLabs transcription error
         traceback.print_exc()
         
         # Clean up audio file if it was created
@@ -180,10 +175,10 @@ def format_transcript_as_script(elevenlabs_response: ElevenLabsResponse) -> List
                 text=current_segment_text.strip()
             ))
         
-        print(f"✅ Script formatting completed: {len(segments)} segments, {len(speaker_map)} speakers")
+        # Script formatting completed
         return segments
     except Exception as e:
-        print(f"❌ Script formatting error: {str(e)}")
+        # Script formatting error
         return []
 
 def format_script_segments_as_text(script_segments: List[ScriptSegment]) -> str:
@@ -199,7 +194,7 @@ def format_script_segments_as_text(script_segments: List[ScriptSegment]) -> str:
         
         return "\n\n".join(formatted_lines)
     except Exception as e:
-        print(f"❌ Error formatting script segments as text: {str(e)}")
+        # Error formatting script segments as text
         return ""
 
 def format_time(seconds: float) -> str:
@@ -213,9 +208,9 @@ def cleanup_temp_file(file_path: str):
     try:
         if os.path.exists(file_path):
             os.unlink(file_path)
-            print(f"✅ Cleaned up temp file: {file_path}")
+            # Cleaned up temp file
     except Exception as e:
-        print(f"❌ Failed to cleanup temp file {file_path}: {str(e)}")
+        pass  # Failed to cleanup temp file
 
 def download_video_from_s3(s3_file_key: str) -> str:
     """Download video from S3 and return temporary file path - synchronous version"""
@@ -241,7 +236,7 @@ def download_video_from_s3(s3_file_key: str) -> str:
             ExpiresIn=3600  # 1 hour
         )
         
-        print(f"📥 Downloading video from S3: {s3_file_key}")
+        # Downloading video from S3
         
         # Create temporary file
         temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.mp4')
@@ -257,12 +252,12 @@ def download_video_from_s3(s3_file_key: str) -> str:
                 f.write(chunk)
         
         file_size = os.path.getsize(temp_file_path)
-        print(f"✅ Downloaded video from S3, size: {file_size} bytes")
+        # Downloaded video from S3
         
         return temp_file_path
         
     except Exception as e:
-        print(f"❌ S3 download error: {str(e)}")
+        # S3 download error
         raise Exception(f"Failed to download video from S3: {str(e)}")
 
 # ================================
@@ -294,7 +289,7 @@ def update_draft_progress(draft_id: str, estado: str, progreso: int, trabajo_act
         supabase.table("sesion_borrador_temporal").update(update_data).eq("id", draft_id).execute()
         
     except Exception as e:
-        print(f"Error updating draft progress: {str(e)}")
+        pass  # Error updating draft progress
 
 # ================================
 # CELERY TASKS
@@ -313,8 +308,7 @@ def transcribe_video(self, draft_id: str, s3_file_key: str, s3_url: str, num_voc
             "Descargando video desde S3..."
         )
         
-        print(f"🎤 Starting transcription task for draft {draft_id}")
-        print(f"📁 S3 file: {s3_file_key}, Speakers: {num_voces}")
+        # Starting transcription task for draft
         
         # Download video from S3
         temp_file_path = download_video_from_s3(s3_file_key)
@@ -357,7 +351,7 @@ def transcribe_video(self, draft_id: str, s3_file_key: str, s3_url: str, num_voc
             script_text=script_text
         )
         
-        print(f"✅ Transcription completed for draft {draft_id} in {processing_time:.2f}s")
+        # Transcription completed for draft
         
         return {
             "draft_id": draft_id,
@@ -368,8 +362,7 @@ def transcribe_video(self, draft_id: str, s3_file_key: str, s3_url: str, num_voc
         
     except Exception as e:
         error_msg = f"Error en transcripción: {str(e)}"
-        print(f"❌ Transcription error for draft {draft_id}: {error_msg}")
-        print(f"❌ Full traceback:")
+        # Transcription error for draft
         traceback.print_exc()
         
         # Update draft with error
@@ -383,7 +376,7 @@ def transcribe_video(self, draft_id: str, s3_file_key: str, s3_url: str, num_voc
         
         # Retry logic
         if self.request.retries < self.max_retries:
-            print(f"🔄 Retrying transcription task (attempt {self.request.retries + 1})")
+            # Retrying transcription task
             raise self.retry(countdown=60 * (2 ** self.request.retries))  # Exponential backoff
         
         raise e
@@ -397,7 +390,7 @@ def transcribe_video(self, draft_id: str, s3_file_key: str, s3_url: str, num_voc
 def analyze_session(self, draft_id: str):
     """Background task for AI session analysis"""
     try:
-        print(f"🤖 Starting AI analysis task for draft {draft_id}")
+        # Starting AI analysis task for draft
         
         # Get draft data including transcript
         result = supabase.table("sesion_borrador_temporal").select("*").eq("id", draft_id).execute()
@@ -458,7 +451,7 @@ def analyze_session(self, draft_id: str):
             analisis_ia_paciente=analysis  # Initially populate patient version with same content
         )
         
-        print(f"✅ AI analysis completed for draft {draft_id} in {processing_time:.2f}s")
+        # AI analysis completed for draft
         
         return {
             "draft_id": draft_id,
@@ -469,8 +462,7 @@ def analyze_session(self, draft_id: str):
         
     except Exception as e:
         error_msg = f"Error en análisis de IA: {str(e)}"
-        print(f"❌ AI analysis error for draft {draft_id}: {error_msg}")
-        print(f"❌ Full traceback:")
+        # AI analysis error for draft
         traceback.print_exc()
         
         # Update draft with error
@@ -484,7 +476,7 @@ def analyze_session(self, draft_id: str):
         
         # Retry logic
         if self.request.retries < self.max_retries:
-            print(f"🔄 Retrying AI analysis task (attempt {self.request.retries + 1})")
+            # Retrying AI analysis task
             raise self.retry(countdown=60 * (2 ** self.request.retries))  # Exponential backoff
         
         raise e 
@@ -493,7 +485,7 @@ def analyze_session(self, draft_id: str):
 def analyze_existing_session(self, session_id: str):
     """Background task for AI analysis of existing sessions"""
     try:
-        print(f"🤖 Starting AI analysis task for session {session_id}")
+        # Starting AI analysis task for session
         
         # Get session data
         result = supabase.table("sesion").select("*").eq("id", session_id).execute()
@@ -521,7 +513,7 @@ def analyze_existing_session(self, session_id: str):
             "analisis_ia_paciente": analysis  # Initially populate patient version with same content
         }).eq("id", session_id).execute()
         
-        print(f"✅ AI analysis completed for session {session_id} in {processing_time:.2f}s")
+        # AI analysis completed for session
         
         return {
             "session_id": session_id,
@@ -532,13 +524,12 @@ def analyze_existing_session(self, session_id: str):
         
     except Exception as e:
         error_msg = f"Error en análisis de IA: {str(e)}"
-        print(f"❌ AI analysis error for session {session_id}: {error_msg}")
-        print(f"❌ Full traceback:")
+        # AI analysis error for session
         traceback.print_exc()
         
         # Retry logic
         if self.request.retries < self.max_retries:
-            print(f"🔄 Retrying AI analysis task (attempt {self.request.retries + 1})")
+            # Retrying AI analysis task
             raise self.retry(countdown=60 * (2 ** self.request.retries))
         
         raise e 

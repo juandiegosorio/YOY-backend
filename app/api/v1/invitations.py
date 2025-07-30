@@ -328,8 +328,10 @@ async def register_invited_patient(
         # Create patient record (all personal information)
         patient_record_data = {
             "user_id": created_user['id'],
+            "email": invitation['email'],  # Store email in paciente table too
             "nombre": registration_data.nombre,
             "apellido": registration_data.apellido,
+            "telefono": registration_data.telefono,  # Store phone in paciente table
             "edad": registration_data.edad,
             "fecha_nacimiento": registration_data.fecha_nacimiento,
             "estado_civil": registration_data.estado_civil,
