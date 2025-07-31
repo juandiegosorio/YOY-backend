@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     smtp_from_email: str = os.getenv("SMTP_FROM_EMAIL", "")
     smtp_password: str = os.getenv("SMTP_PASSWORD", "")
     smtp_from_name: str = os.getenv("SMTP_FROM_NAME", "YOY Platform")
-    frontend_url: str = os.getenv("FRONTEND_URL", "http://localhost:5173")
+    frontend_url: str = os.getenv("FRONTEND_URL", "https://www.yoy.com.co")
     
     # AWS S3 settings
     aws_access_key_id: str = os.getenv("AWS_ACCESS_KEY_ID", "")
