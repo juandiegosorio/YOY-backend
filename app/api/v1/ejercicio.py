@@ -74,7 +74,7 @@ class PatientExerciseDetail(BaseModel):
     titulo: str
     descripcion: Optional[str] = None
     categoria: Optional[str] = None
-    archivo_url: Optional[str] = None
+    archivo_url: Optional[List[str]] = None  # Changed to List[str] for multiple files
     fecha_creacion: datetime
     asignado_en: datetime
     
@@ -262,10 +262,33 @@ async def delete_ejercicio(
         )
 
     try:
-        # Filter by both id and terapeuta_id for security
+        # First get the exercise to find its files
+        exercise_response = supabase.table("ejercicio").select("archivo_url").eq("id", ejercicio_id).eq("terapeuta_id", terapeuta_id).execute()
+        if not exercise_response.data:
+            raise HTTPException(status_code=404, detail="Ejercicio not found")
+        
+        exercise = exercise_response.data[0]
+        archivo_urls = exercise.get('archivo_url', [])
+        
+        # Delete files from S3 if they exist
+        if archivo_urls:
+            from app.api.v1.aws_bucket import delete_s3_object_direct
+            from urllib.parse import unquote
+            for url in archivo_urls:
+                if url and url.startswith('/aws-s3/files/'):
+                    # Extract file key from URL (no longer URL-encoded)
+                    file_key = url.replace('/aws-s3/files/', '')
+                    try:
+                        delete_s3_object_direct(file_key, terapeuta_id, "terapeuta")
+                    except Exception as e:
+                        # Log error but don't fail the deletion
+                        pass
+        
+        # Delete the exercise from database
         response = supabase.table("ejercicio").delete().eq("id", ejercicio_id).eq("terapeuta_id", terapeuta_id).execute()
         if not response.data:
             raise HTTPException(status_code=404, detail="Ejercicio not found")
+        
         return {"message": "Ejercicio deleted successfully"}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

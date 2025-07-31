@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     aws_secret_access_key: str = os.getenv("AWS_SECRET_ACCESS_KEY", "")
     aws_region: str = os.getenv("AWS_REGION", "us-east-2")
     s3_bucket_name: str = os.getenv("S3_BUCKET_NAME", "")
+    s3_exercises_bucket_name: str = os.getenv("S3_EXERCISES_BUCKET_NAME", "")
     s3_presigned_url_expiration: int = int(os.getenv("S3_PRESIGNED_URL_EXPIRATION", "3600"))
 
     class Config:

@@ -173,7 +173,7 @@ class EjercicioBase(BaseModel):
     titulo: str
     descripcion: Optional[str] = None
     categoria: Optional[str] = None
-    archivo_url: Optional[str] = None
+    archivo_url: Optional[List[str]] = None  # Changed to List[str] for multiple files
     terapeuta_id: Optional[str] = None  # Added: Link to User ID of the therapist
 
 class EjercicioCreate(EjercicioBase):
