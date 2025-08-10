@@ -22,12 +22,8 @@ async def get_patient_profile(
     supabase: Client = Depends(get_supabase_client)
 ):
     """Get patient profile information from paciente table"""
-    print(f"🔍 Patient profile request - User role: {current_user.get('role')}")
-    print(f"🔍 Patient profile request - User ID: {current_user.get('id')}")
-    
     # Check for both 'paciente' and 'patient' roles (in case of different naming)
     if current_user.get('role') not in ['paciente', 'patient']:
-        print(f"❌ Access denied - User role: {current_user.get('role')}")
         raise HTTPException(status_code=403, detail="Access denied - Only patients can access this endpoint")
     
     try:
@@ -35,11 +31,9 @@ async def get_patient_profile(
         response = supabase.table("paciente").select("*").eq("user_id", current_user['id']).execute()
         
         if not response.data:
-            print(f"❌ Patient profile not found for user_id: {current_user['id']}")
             raise HTTPException(status_code=404, detail="Patient profile not found")
         
         patient_data = response.data[0]
-        print(f"✅ Found patient data: {patient_data.get('nombre', '')} {patient_data.get('apellido', '')}")
         
         # Combine with user data for complete profile
         user_response = supabase.table("users").select("email, name, avatar_url").eq("id", current_user['id']).execute()
@@ -105,7 +99,6 @@ async def get_patient_profile(
             "ultima_sesion": ultima_sesion
         }
     except Exception as e:
-        print(f"Error getting patient profile: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to retrieve patient profile")
 
 @router.put("/perfil")
@@ -115,12 +108,8 @@ async def update_patient_profile(
     supabase: Client = Depends(get_supabase_client)
 ):
     """Update patient profile information"""
-    print(f"🔍 Update patient profile request - User role: {current_user.get('role')}")
-    print(f"🔍 Update patient profile request - User ID: {current_user.get('id')}")
-    
     # Check for both 'paciente' and 'patient' roles (in case of different naming)
     if current_user.get('role') not in ['paciente', 'patient']:
-        print(f"❌ Access denied - User role: {current_user.get('role')}")
         raise HTTPException(status_code=403, detail="Access denied - Only patients can update their profile")
     
     try:
@@ -138,19 +127,14 @@ async def update_patient_profile(
         if not update_data:
             raise HTTPException(status_code=400, detail="No valid fields to update")
         
-        print(f"🔍 Updating patient profile with data: {update_data}")
-        
         # Update paciente table using user_id
         response = supabase.table("paciente").update(update_data).eq("user_id", current_user['id']).execute()
         
         if not response.data:
-            print(f"❌ Patient profile not found for user_id: {current_user['id']}")
             raise HTTPException(status_code=404, detail="Patient profile not found")
         
-        print(f"✅ Patient profile updated successfully")
         return response.data[0]
     except Exception as e:
-        print(f"Error updating patient profile: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to update profile")
 
 def generate_secure_password(length: int = 12) -> str:
@@ -270,6 +254,7 @@ async def create_paciente(
             "propuesta_terapia": clean_field(patient_data.propuesta_terapia),
             "tipo_servicio": patient_data.tipo_servicio,
             "telefono": patient_data.telefono,
+            "whatsapp_mensajeria_consentimiento": bool(patient_data.whatsapp_mensajeria_consentimiento) if patient_data.whatsapp_mensajeria_consentimiento is not None else False,
             "fecha_nacimiento": clean_field(patient_data.fecha_nacimiento),
             "fecha_ingreso": patient_data.fecha_ingreso or datetime.now().date().isoformat(),
             "estado_terapia": patient_data.estado_terapia,
@@ -311,7 +296,6 @@ async def create_paciente(
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Error creating patient: {e}")
         raise HTTPException(status_code=400, detail=str(e))
 
 @router.get("/", response_model=List[UnifiedPatientDisplay])
@@ -388,6 +372,7 @@ async def read_pacientes(
                     
                     # Personal information from paciente table
                     telefono=patient_record.get('telefono'),
+                    whatsapp_mensajeria_consentimiento=patient_record.get('whatsapp_mensajeria_consentimiento'),
                     fecha_nacimiento=patient_record.get('fecha_nacimiento'),
                     
                     # Therapy-specific information from paciente table
@@ -406,7 +391,6 @@ async def read_pacientes(
         
         return unified_patients
     except Exception as e:
-        print(f"Error reading patients: {e}")
         raise HTTPException(status_code=500, detail=f"An error occurred while fetching patients: {str(e)}")
 
 @router.get("/unified/{paciente_id}", response_model=UnifiedPatientDisplay)
@@ -479,6 +463,7 @@ async def read_unified_patient(
             
             # Personal information from paciente table
             telefono=patient_record.get('telefono'),
+            whatsapp_mensajeria_consentimiento=patient_record.get('whatsapp_mensajeria_consentimiento'),
             fecha_nacimiento=patient_record.get('fecha_nacimiento'),
             
             # Therapy-specific information from paciente table
@@ -497,7 +482,6 @@ async def read_unified_patient(
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Error reading unified patient {paciente_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/{paciente_id}", response_model=Paciente)
@@ -534,7 +518,6 @@ async def read_paciente(
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Error reading patient {paciente_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.put("/{paciente_id}", response_model=Paciente)
@@ -574,7 +557,6 @@ async def update_paciente(
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Error updating patient {paciente_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.delete("/{paciente_id}")
@@ -615,26 +597,24 @@ async def delete_paciente(
         try:
             supabase.table("sesion").delete().eq("paciente_id", paciente_id).execute()
         except Exception as e:
-            print(f"Warning: Error deleting sessions for patient {paciente_id}: {e}")
-        
+            pass
         # 2. Delete patient-exercise associations
         try:
             supabase.table("paciente_ejercicio").delete().eq("paciente_id", paciente_id).execute()
-        except Exception as e:
-            print(f"Warning: Error deleting patient-exercise associations for patient {paciente_id}: {e}")
-        
+        except Exception:
+            pass
+
         # 3. Delete patient-module associations
         try:
             supabase.table("paciente_modulo").delete().eq("paciente_id", paciente_id).execute()
-        except Exception as e:
-            print(f"Warning: Error deleting patient-module associations for patient {paciente_id}: {e}")
-        
+        except Exception:
+            pass
+
         # 4. Delete AI conversations for this patient
         try:
             supabase.table("conversacion_ia").delete().eq("paciente_id", paciente_id).execute()
-        except Exception as e:
-            print(f"Warning: Error deleting AI conversations for patient {paciente_id}: {e}")
-        
+        except Exception:
+            pass
         # 5. Delete the relationship in users_paciente
         users_paciente_response = supabase.table("users_paciente").delete().eq("paciente_id", paciente_id).execute()
         
@@ -644,15 +624,14 @@ async def delete_paciente(
         # 7. Delete the associated user account
         try:
             user_response = supabase.table("users").delete().eq("id", patient_user_id).execute()
-        except Exception as e:
-            print(f"Warning: Error deleting user account {patient_user_id}: {e}")
+        except Exception:
             # Don't fail the whole operation if user deletion fails
-        
+            pass
+
         return {"message": "Patient and associated data deleted successfully"}
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Error deleting patient {paciente_id}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 # Patient Dashboard Models
@@ -742,5 +721,4 @@ async def get_patient_dashboard(
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Error getting patient dashboard data: {e}")
         raise HTTPException(status_code=500, detail=f"Error retrieving dashboard data: {str(e)}")

@@ -1,5 +1,6 @@
 from celery import Celery
 from shared.config.settings import get_settings
+from celery.schedules import crontab
 import os
 
 settings = get_settings()
@@ -31,3 +32,12 @@ celery_app.conf.update(
 )
 
 celery_app.conf.broker_heartbeat = 30
+
+# Schedule monthly WhatsApp summaries on the 1st day of each month at the configured UTC hour
+celery_app.conf.beat_schedule = {
+    'monthly-whatsapp-summaries': {
+        'task': 'celery_worker.tasks.send_monthly_whatsapp_summaries',
+        'schedule': crontab(minute=0, hour=settings.whatsapp_send_hour_utc, day_of_month='1'),
+        'args': (),
+    }
+}

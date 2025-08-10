@@ -32,6 +32,7 @@ class TipoSesionCustom(BaseModel):
 class PacienteBase(BaseModel):
     user_id: str  # Foreign key to users table
     telefono: Optional[str] = None  # Patient phone number
+    whatsapp_mensajeria_consentimiento: Optional[bool] = False  # Consent to receive WhatsApp messages
     fecha_nacimiento: Optional[str] = None  # Patient birth date
     fecha_ingreso: Optional[str] = None  # When they started therapy
     estado_terapia: Optional[str] = "activo"  # 'activo', 'pausado', 'completado', 'inactivo'
@@ -71,6 +72,7 @@ class UnifiedPatientCreate(BaseModel):
     propuesta_terapia: Optional[str] = None
     tipo_servicio: Optional[str] = None
     telefono: Optional[str] = None  # Patient phone number for paciente table
+    whatsapp_mensajeria_consentimiento: Optional[bool] = False  # Consent to receive WhatsApp messages
     fecha_nacimiento: Optional[str] = None  # Patient birth date
     
     # Therapy-specific information (will go to paciente table)
@@ -120,6 +122,7 @@ class UnifiedPatientDisplay(BaseModel):
     
     # Personal information from paciente table
     telefono: Optional[str] = None  # Patient phone number
+    whatsapp_mensajeria_consentimiento: Optional[bool] = None
     fecha_nacimiento: Optional[str] = None  # Patient birth date
     
     # Therapy-specific information from paciente table
@@ -467,6 +470,7 @@ class InvitedPatientRegistration(BaseModel):
     nombre: str
     apellido: str
     telefono: str
+    whatsapp_mensajeria_consentimiento: Optional[bool] = False
     edad: Optional[int] = None
     fecha_nacimiento: Optional[str] = None
     estado_civil: Optional[str] = None

@@ -38,7 +38,13 @@ class Settings(BaseSettings):
     s3_bucket_name: str = os.getenv("S3_BUCKET_NAME", "")
     s3_exercises_bucket_name: str = os.getenv("S3_EXERCISES_BUCKET_NAME", "")
     s3_presigned_url_expiration: int = int(os.getenv("S3_PRESIGNED_URL_EXPIRATION", "3600"))
-
+    whatsapp_permanent_token: str = os.getenv("WHATSAPP_PERMANENT_TOKEN", os.getenv("WHATSAPP_TOKEN", ""))
+    whatsapp_phone_number_id: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+    whatsapp_app_secret: str = os.getenv("WHATSAPP_APP_SECRET", "")
+    whatsapp_verify_token: str = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
+    whatsapp_template_name: str = os.getenv("WHATSAPP_TEMPLATE_NAME", "recuento_y_valor_sesiones")
+    whatsapp_language_code: str = os.getenv("WHATSAPP_LANGUAGE_CODE", "es_CO")
+    whatsapp_send_hour_utc: int = int(os.getenv("WHATSAPP_SEND_HOUR_UTC", "20"))
     class Config:
         env_file = ".env"
 

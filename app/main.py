@@ -24,7 +24,8 @@ from app.api.v1 import (
     tipo_sesion,
     invitations,
     sesion_asincrona,
-    aws_bucket
+    aws_bucket,
+    whatsapp
 )
 
 app = FastAPI(
@@ -68,6 +69,7 @@ app.include_router(ai_agent.router, prefix="/api/v1")
 app.include_router(invitations.router, prefix="/api/v1")
 app.include_router(sesion_asincrona.router, prefix="/api/v1")
 app.include_router(aws_bucket.router, prefix="/api/v1")
+app.include_router(whatsapp.router, prefix="/api/v1")
 
 handler = Mangum(app)
 

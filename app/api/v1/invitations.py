@@ -332,6 +332,7 @@ async def register_invited_patient(
             "nombre": registration_data.nombre,
             "apellido": registration_data.apellido,
             "telefono": registration_data.telefono,  # Store phone in paciente table
+            "whatsapp_mensajeria_consentimiento": bool(registration_data.whatsapp_mensajeria_consentimiento) if registration_data.whatsapp_mensajeria_consentimiento is not None else False,
             "edad": registration_data.edad,
             "fecha_nacimiento": registration_data.fecha_nacimiento,
             "estado_civil": registration_data.estado_civil,

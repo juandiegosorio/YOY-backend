@@ -23,6 +23,7 @@ class TipoSesionBase(BaseModel):
     descripcion: Optional[str] = None
     campos: List[CampoSesion] = []
     activo: bool = True
+    valor: float = 0
 
 class TipoSesionCreate(TipoSesionBase):
     pass
@@ -47,6 +48,10 @@ async def create_tipo_sesion(
 ):
     """Create a new session type for a therapist"""
     try:
+        # Validate valor > 0
+        if tipo_sesion.valor is None or tipo_sesion.valor <= 0:
+            raise HTTPException(status_code=400, detail="El valor debe ser mayor que 0")
+
         # Convert campos to JSONB format
         campos_json = [campo.dict() for campo in tipo_sesion.campos]
         
@@ -55,7 +60,8 @@ async def create_tipo_sesion(
             "descripcion": tipo_sesion.descripcion,
             "terapeuta_id": terapeuta_id,
             "campos": campos_json,
-            "activo": tipo_sesion.activo
+            "activo": tipo_sesion.activo,
+            "valor": tipo_sesion.valor
         }
         
         result = supabase.table('tipo_sesion').insert(data).execute()
@@ -116,6 +122,10 @@ async def update_tipo_sesion(
 ):
     """Update a session type"""
     try:
+        # Validate valor > 0
+        if tipo_sesion.valor is None or tipo_sesion.valor <= 0:
+            raise HTTPException(status_code=400, detail="El valor debe ser mayor que 0")
+
         # Convert campos to JSONB format
         campos_json = [campo.dict() for campo in tipo_sesion.campos]
         
@@ -124,6 +134,7 @@ async def update_tipo_sesion(
             "descripcion": tipo_sesion.descripcion,
             "campos": campos_json,
             "activo": tipo_sesion.activo,
+            "valor": tipo_sesion.valor,
             "fecha_actualizacion": "now()"
         }
         

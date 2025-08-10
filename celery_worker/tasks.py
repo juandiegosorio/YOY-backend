@@ -16,6 +16,7 @@ from celery_worker.celery_app import celery_app
 from shared.config.database import get_supabase_client
 from shared.config.settings import get_settings
 from shared.services.ai_service import create_therapy_agent
+from shared.services.whatsapp_service import whatsapp_service
 from shared.models.base import (
     EstadoBorradorSesion, 
     ElevenLabsResponse, 
@@ -533,3 +534,108 @@ def analyze_existing_session(self, session_id: str):
             raise self.retry(countdown=60 * (2 ** self.request.retries))
         
         raise e 
+
+
+@celery_app.task(bind=True, max_retries=2)
+def send_monthly_whatsapp_summaries(self, year: int | None = None, month: int | None = None):
+    """Send monthly WhatsApp template messages to consenting patients with their session count and total due."""
+    try:
+        # Determine target month (defaults to previous month)
+        now = datetime.utcnow()
+        y = year or (now.year if now.month > 1 else now.year - 1)
+        m = month or (now.month - 1 if now.month > 1 else 12)
+
+        start_date = datetime(y, m, 1)
+        end_date = datetime(y + (1 if m == 12 else 0), 1 if m == 12 else m + 1, 1)
+
+        # Fetch sessions in month
+        sesiones_resp = supabase.table("sesion").select("id, paciente_id, fecha, tipo_sesion_id").gte("fecha", start_date.date().isoformat()).lt("fecha", end_date.date().isoformat()).execute()
+        sesiones = sesiones_resp.data or []
+        if not sesiones:
+            return {"sent": 0}
+
+        counts: dict[str, int] = {}
+        tipo_ids: set[str] = set()
+        paciente_ids: set[str] = set()
+        for s in sesiones:
+            pid = s.get("paciente_id")
+            tid = s.get("tipo_sesion_id")
+            if not pid:
+                continue
+            counts[pid] = counts.get(pid, 0) + 1
+            paciente_ids.add(pid)
+            if tid:
+                tipo_ids.add(tid)
+
+        pacientes_resp = supabase.table("paciente").select("id, nombre, apellido, telefono, whatsapp_mensajeria_consentimiento").in_("id", list(paciente_ids)).execute()
+        pacientes_map = {p["id"]: p for p in (pacientes_resp.data or [])}
+
+        valores_map: dict[str, float] = {}
+        if tipo_ids:
+            tipos_resp = supabase.table("tipo_sesion").select("id, valor").in_("id", list(tipo_ids)).execute()
+            for t in (tipos_resp.data or []):
+                valores_map[t["id"]] = float(t.get("valor", 0))
+
+        totals = {pid: 0.0 for pid in paciente_ids}
+        for s in sesiones:
+            pid = s.get("paciente_id")
+            tid = s.get("tipo_sesion_id")
+            if not pid:
+                continue
+            totals[pid] = totals.get(pid, 0.0) + float(valores_map.get(tid, 0))
+
+        settings_local = get_settings()
+        sent = 0
+        for pid in paciente_ids:
+            patient = pacientes_map.get(pid)
+            if not patient or not patient.get("whatsapp_mensajeria_consentimiento"):
+                continue
+            phone = patient.get("telefono")
+            if not phone:
+                continue
+            num_sessions = counts.get(pid, 0)
+            total_amount = totals.get(pid, 0.0)
+            if num_sessions == 0 or total_amount <= 0:
+                continue
+
+            # Build components following the same structure as test
+            first_name = (patient.get("nombre") or "").split(" ")[0] or "Paciente"
+            components = [
+                {"type": "header", "parameters": [{"type": "text", "text": first_name}]},
+                {"type": "body", "parameters": [
+                    {"type": "text", "text": str(num_sessions)},
+                    {"type": "text", "text": f"${int(total_amount):,}".replace(",", ".")},
+                ]},
+            ]
+
+            try:
+                api_result = whatsapp_service.send_template_message(
+                    phone,
+                    settings_local.whatsapp_template_name,
+                    settings_local.whatsapp_language_code,
+                    components,
+                )
+                supabase.table("whatsapp_message_log").insert({
+                    "paciente_id": pid,
+                    "telefono": phone,
+                    "mensaje": None,
+                    "mes": start_date.strftime("%Y-%m"),
+                    "estado": "sent",
+                    "api_response": api_result,
+                }).execute()
+                sent += 1
+            except Exception as e:
+                supabase.table("whatsapp_message_log").insert({
+                    "paciente_id": pid,
+                    "telefono": phone,
+                    "mensaje": None,
+                    "mes": start_date.strftime("%Y-%m"),
+                    "estado": "error",
+                    "error": str(e),
+                }).execute()
+
+        return {"sent": sent}
+    except Exception as e:
+        if self.request.retries < self.max_retries:
+            raise self.retry(countdown=60 * (2 ** self.request.retries))
+        raise e
