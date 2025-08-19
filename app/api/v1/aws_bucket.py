@@ -184,7 +184,7 @@ def delete_s3_object_direct(file_key: str, user_id: str, user_role: str) -> bool
         
         # Determine which bucket to use based on file key
         bucket_name = settings.s3_bucket_name
-        if file_key.startswith('exercises') or file_key.startswith('therapists'):
+        if file_key.startswith('exercises'):
             bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
         
         if not bucket_name:
@@ -213,7 +213,7 @@ async def generate_presigned_upload_url(
         
         # Determine which bucket to use based on custom_path
         bucket_name = settings.s3_bucket_name
-        if request.custom_path and (request.custom_path.startswith('exercises') or request.custom_path.startswith('therapists')):
+        if request.custom_path and request.custom_path.startswith('exercises'):
             bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
         
         if not bucket_name:
@@ -311,7 +311,7 @@ async def generate_presigned_download_url(
         
         # Determine which bucket to use based on file key
         bucket_name = settings.s3_bucket_name
-        if request.file_key.startswith('exercises') or request.file_key.startswith('therapists'):
+        if request.file_key.startswith('exercises'):
             bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
         
         # Check if object exists
@@ -517,7 +517,7 @@ async def get_file_url(
         
         # Determine bucket based on file_key
         bucket_name = settings.s3_bucket_name
-        if file_key.startswith('exercises') or file_key.startswith('therapists'):
+        if file_key.startswith('exercises'):
             bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
         
         if not bucket_name:
@@ -582,7 +582,7 @@ async def proxy_upload_to_s3(
         # Use exercises bucket for therapists (for exercise files)
         if user_role == "terapeuta":
             bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
-        elif custom_path and (custom_path.startswith('exercises') or custom_path.startswith('therapists')):
+        elif custom_path and custom_path.startswith('exercises'):
             bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
         
         if not bucket_name:
@@ -592,7 +592,7 @@ async def proxy_upload_to_s3(
         user_role = current_user.get('role')
         if user_role == "terapeuta":
             user_id = current_user.get('id')
-            file_key = generate_unique_key(file.filename, f"therapists/{user_id}")
+            file_key = generate_unique_key(file.filename, f"{user_id}")
         else:
             user_id = current_user.get('id')
             user_role = current_user.get('role', 'unknown')
@@ -886,7 +886,7 @@ async def generate_download_url(
         
         # Determine bucket based on file_key
         bucket_name = settings.s3_bucket_name
-        if request.file_key.startswith('exercises') or request.file_key.startswith('therapists'):
+        if request.file_key.startswith('exercises'):
             bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
         
         # Generate presigned URL for download

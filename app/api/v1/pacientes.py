@@ -593,8 +593,24 @@ async def delete_paciente(
 
         # Delete related records in the correct order to avoid foreign key constraint violations
         
-        # 1. Delete sessions for this patient
+        # 1. Delete sessions for this patient (with S3 cleanup)
         try:
+            # First, get all sessions with video URLs to clean up S3
+            sessions_response = supabase.table("sesion").select("id, video_url").eq("paciente_id", paciente_id).execute()
+            
+            # Delete S3 videos for each session
+            if sessions_response.data:
+                from .aws_bucket import delete_s3_object_direct
+                for session in sessions_response.data:
+                    video_url = session.get('video_url')
+                    if video_url and video_url.startswith('/aws-s3/files/'):
+                        s3_file_key = video_url.replace('/aws-s3/files/', '')
+                        try:
+                            delete_s3_object_direct(s3_file_key, current_user["id"], current_user["role"])
+                        except Exception:
+                            pass  # Continue even if S3 deletion fails
+            
+            # Then delete sessions from DB
             supabase.table("sesion").delete().eq("paciente_id", paciente_id).execute()
         except Exception as e:
             pass

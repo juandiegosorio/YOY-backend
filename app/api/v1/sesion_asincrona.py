@@ -347,7 +347,7 @@ async def start_transcription(
         
         # If s3_file_key is still None, extract from video_url path
         if not s3_file_key and s3_url and s3_url.startswith('/aws-s3/files/'):
-            # Extract file key from path: /aws-s3/files/therapist_id/patient_id/filename.mp4
+            # Extract file key from path: /aws-s3/files/therapist_id/filename.mp4
             s3_file_key = s3_url.replace('/aws-s3/files/', '')
         
         # S3 URL and File Key
@@ -443,7 +443,7 @@ async def start_video_processing(
         
         # If s3_file_key is still None, extract from video_url path
         if not s3_file_key and s3_url and s3_url.startswith('/aws-s3/files/'):
-            # Extract file key from path: /aws-s3/files/therapist_id/patient_id/filename.mp4
+            # Extract file key from path: /aws-s3/files/therapist_id/filename.mp4
             s3_file_key = s3_url.replace('/aws-s3/files/', '')
         
         if not s3_url or not s3_file_key:

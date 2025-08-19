@@ -507,7 +507,7 @@ async def get_patient_id_from_user_id(user_id: str, supabase: Client) -> str:
         raise HTTPException(status_code=500, detail=f"Error finding patient record: {str(e)}")
 
 # Patient-specific session endpoints (MUST be before generic /{sesion_id} route)
-@router.get("/paciente/mis-sesiones", response_model=List[Sesion])
+@router.get("/paciente/mis-sesiones")
 async def get_patient_sessions(
     supabase: Client = Depends(get_supabase_client),
     current_user: dict = Depends(get_current_user)
@@ -525,15 +525,24 @@ async def get_patient_sessions(
         # Get patient ID from user ID
         patient_id = await get_patient_id_from_user_id(current_user['id'], supabase)
         
-        # Get all sessions for this patient, ordered by date (newest first)
-        response = supabase.table("sesion").select("*").eq("paciente_id", patient_id).order("fecha", desc=True).execute()
-        return response.data
+        # Get all sessions for this patient
+        sessions_response = supabase.table("sesion").select("*").eq("paciente_id", patient_id).order("fecha", desc=True).execute()
+        sessions = sessions_response.data
+        
+        # Add session type name to each session
+        for session in sessions:
+            if session.get('tipo_sesion_id'):
+                tipo_response = supabase.table("tipo_sesion").select("nombre").eq("id", session['tipo_sesion_id']).execute()
+                if tipo_response.data:
+                    session['tipo_sesion'] = tipo_response.data[0]['nombre']
+        
+        return sessions
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error retrieving patient sessions: {str(e)}")
 
-@router.get("/paciente/sesion/{sesion_id}", response_model=Sesion)
+@router.get("/paciente/sesion/{sesion_id}")
 async def get_patient_session_detail(
     sesion_id: str,
     supabase: Client = Depends(get_supabase_client),
@@ -557,7 +566,15 @@ async def get_patient_session_detail(
         if not response.data:
             raise HTTPException(status_code=404, detail="Session not found or not accessible")
             
-        return response.data[0]
+        session_data = response.data[0]
+        
+        # Add session type name
+        if session_data.get('tipo_sesion_id'):
+            tipo_response = supabase.table("tipo_sesion").select("nombre").eq("id", session_data['tipo_sesion_id']).execute()
+            if tipo_response.data:
+                session_data['tipo_sesion'] = tipo_response.data[0]['nombre']
+        
+        return session_data
     except HTTPException:
         raise
     except Exception as e:
@@ -584,12 +601,18 @@ async def get_patient_video_download_url(
         patient_id = await get_patient_id_from_user_id(current_user['id'], supabase)
         
         # Get session data - only if it belongs to this patient
-        response = supabase.table("sesion").select("video_url, paciente_id").eq("id", sesion_id).eq("paciente_id", patient_id).execute()
+        response = supabase.table("sesion").select("*").eq("id", sesion_id).eq("paciente_id", patient_id).execute()
         
         if not response.data:
             raise HTTPException(status_code=404, detail="Sesión no encontrada o no accesible")
         
         session_data = response.data[0]
+        
+        # Add session type name
+        if session_data.get('tipo_sesion_id'):
+            tipo_response = supabase.table("tipo_sesion").select("nombre").eq("id", session_data['tipo_sesion_id']).execute()
+            if tipo_response.data:
+                session_data['tipo_sesion'] = tipo_response.data[0]['nombre']
         
         # Check if video exists
         video_url = session_data.get('video_url')
@@ -599,7 +622,7 @@ async def get_patient_video_download_url(
         # Extract S3 file key from video URL
         s3_file_key = None
         if video_url.startswith('/aws-s3/files/'):
-            # Extract file key from path: /aws-s3/files/therapist_id/patient_id/filename.mp4
+            # Extract file key from path: /aws-s3/files/therapist_id/filename.mp4
             s3_file_key = video_url.replace('/aws-s3/files/', '')
         else:
             raise HTTPException(status_code=400, detail="Video no está almacenado en S3")
@@ -878,7 +901,7 @@ async def get_video_download_url(
         # Extract S3 file key from video URL
         s3_file_key = None
         if video_url.startswith('/aws-s3/files/'):
-            # Extract file key from path: /aws-s3/files/therapist_id/patient_id/filename.mp4
+            # Extract file key from path: /aws-s3/files/therapist_id/filename.mp4
             s3_file_key = video_url.replace('/aws-s3/files/', '')
         else:
             raise HTTPException(status_code=400, detail="Video no está almacenado en S3")
