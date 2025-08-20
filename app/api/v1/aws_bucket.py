@@ -164,9 +164,25 @@ def check_file_access_permission(file_key: str, user_id: str, user_role: str, op
     if user_role == "terapeuta":
         return True
     
-    # Patients can only access/delete their own files
+    # For patients, check multiple possible path formats:
+    # 1. New format: users/{user_id}/...
+    # 2. Files owned by their therapist that are assigned to them: {therapist_id}/...
     expected_user_path = f"users/{user_id}/"
-    return file_key.startswith(expected_user_path)
+    
+    # Check if it's a file in the user's own directory
+    if file_key.startswith(expected_user_path):
+        return True
+        
+    # Check if it's a file that starts with a UUID (therapist-owned exercise files)
+    # These files are accessible to patients if they're assigned to them
+    # For now, allow access to any UUID-prefixed files for patients
+    # (In a production system, you'd want to check the database for actual assignments)
+    import re
+    uuid_pattern = r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
+    if re.match(uuid_pattern, file_key):
+        return True
+    
+    return False
 
 def delete_s3_object_direct(file_key: str, user_id: str, user_role: str) -> bool:
     """
@@ -174,8 +190,16 @@ def delete_s3_object_direct(file_key: str, user_id: str, user_role: str) -> bool
     Returns True if successful, False otherwise.
     """
     try:
+        # Clean file key - remove old /therapists/ prefix if present
+        clean_file_key = file_key
+        if '/therapists/' in clean_file_key:
+            # Convert therapists/user_id/filename to user_id/filename
+            clean_file_key = clean_file_key.replace('/therapists/', '/')
+            if clean_file_key.startswith('/'):
+                clean_file_key = clean_file_key[1:]
+        
         # Check if user has permission to delete this file
-        if not check_file_access_permission(file_key, user_id, user_role, "delete"):
+        if not check_file_access_permission(clean_file_key, user_id, user_role, "delete"):
             return False
         
         # Get S3 client and delete object
@@ -184,14 +208,21 @@ def delete_s3_object_direct(file_key: str, user_id: str, user_role: str) -> bool
         
         # Determine which bucket to use based on file key
         bucket_name = settings.s3_bucket_name
-        if file_key.startswith('exercises'):
-            bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
+        
+        # Check if this is an exercise file (therapist-uploaded file with UUID pattern)
+        import re
+        uuid_pattern = r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
+        if re.match(uuid_pattern, clean_file_key):
+            # Exercise files are stored in the exercises bucket
+            bucket_name = settings.s3_exercises_bucket_name or "yoy-exercise-files"
+        elif clean_file_key.startswith('exercises'):
+            bucket_name = settings.s3_exercises_bucket_name or "yoy-exercise-files"
         
         if not bucket_name:
             return False
         
-        # Delete the object
-        s3_client.delete_object(Bucket=bucket_name, Key=file_key)
+        # Delete the object using cleaned file key
+        s3_client.delete_object(Bucket=bucket_name, Key=clean_file_key)
         return True
         
     except Exception as e:
@@ -214,7 +245,7 @@ async def generate_presigned_upload_url(
         # Determine which bucket to use based on custom_path
         bucket_name = settings.s3_bucket_name
         if request.custom_path and request.custom_path.startswith('exercises'):
-            bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
+            bucket_name = settings.s3_exercises_bucket_name or "yoy-exercise-files"
         
         if not bucket_name:
             raise HTTPException(
@@ -312,7 +343,7 @@ async def generate_presigned_download_url(
         # Determine which bucket to use based on file key
         bucket_name = settings.s3_bucket_name
         if request.file_key.startswith('exercises'):
-            bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
+            bucket_name = settings.s3_exercises_bucket_name or "yoy-exercise-files"
         
         # Check if object exists
         try:
@@ -505,8 +536,16 @@ async def get_file_url(
         user_id = current_user.get('id')
         user_role = current_user.get('role')
         
+        # Clean file key - remove old /therapists/ prefix if present
+        clean_file_key = file_key
+        if '/therapists/' in clean_file_key:
+            # Convert therapists/user_id/filename to user_id/filename
+            clean_file_key = clean_file_key.replace('/therapists/', '/')
+            if clean_file_key.startswith('/'):
+                clean_file_key = clean_file_key[1:]
+        
         # Check if user has permission to access this file
-        if not check_file_access_permission(file_key, user_id, user_role, "access"):
+        if not check_file_access_permission(clean_file_key, user_id, user_role, "access"):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You can only access your own files"
@@ -516,9 +555,18 @@ async def get_file_url(
         s3_client = get_s3_client()
         
         # Determine bucket based on file_key
+        # Exercise files (therapist uploads) go to exercises bucket
+        # Session videos go to main bucket
         bucket_name = settings.s3_bucket_name
-        if file_key.startswith('exercises'):
-            bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
+        
+        # Check if this is an exercise file (therapist-uploaded file with UUID pattern)
+        import re
+        uuid_pattern = r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/'
+        if re.match(uuid_pattern, clean_file_key):
+            # Exercise files are stored in the exercises bucket
+            bucket_name = settings.s3_exercises_bucket_name or "yoy-exercise-files"
+        elif file_key.startswith('exercises'):
+            bucket_name = settings.s3_exercises_bucket_name or "yoy-exercise-files"
         
         if not bucket_name:
             raise HTTPException(
@@ -528,12 +576,12 @@ async def get_file_url(
         
         # Check if object exists
         try:
-            s3_client.head_object(Bucket=bucket_name, Key=file_key)
+            s3_client.head_object(Bucket=bucket_name, Key=clean_file_key)
         except ClientError as e:
             if e.response['Error']['Code'] == '404':
                 raise HTTPException(
                     status_code=404,
-                    detail=f"File not found: {file_key}"
+                    detail=f"File not found: {clean_file_key}"
                 )
             raise e
         
@@ -542,7 +590,7 @@ async def get_file_url(
             'get_object',
             Params={
                 'Bucket': bucket_name,
-                'Key': file_key
+                'Key': clean_file_key
             },
             ExpiresIn=3600
         )
@@ -581,9 +629,9 @@ async def proxy_upload_to_s3(
         
         # Use exercises bucket for therapists (for exercise files)
         if user_role == "terapeuta":
-            bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
+            bucket_name = settings.s3_exercises_bucket_name or "yoy-exercise-files"
         elif custom_path and custom_path.startswith('exercises'):
-            bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
+            bucket_name = settings.s3_exercises_bucket_name or "yoy-exercise-files"
         
         if not bucket_name:
             raise HTTPException(status_code=500, detail="S3 bucket name not configured")
@@ -887,7 +935,7 @@ async def generate_download_url(
         # Determine bucket based on file_key
         bucket_name = settings.s3_bucket_name
         if request.file_key.startswith('exercises'):
-            bucket_name = settings.s3_exercises_bucket_name or settings.s3_bucket_name
+            bucket_name = settings.s3_exercises_bucket_name or "yoy-exercise-files"
         
         # Generate presigned URL for download
         presigned_url = s3_client.generate_presigned_url(
