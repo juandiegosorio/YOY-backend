@@ -9,6 +9,7 @@ from shared.models.base import (
 )
 from supabase import Client
 from app.api.v1.auth import get_current_user
+from shared.services.whatsapp_service import whatsapp_service
 import secrets
 import string
 import bcrypt
@@ -369,6 +370,14 @@ async def register_invited_patient(
         
         # Mark invitation as accepted
         supabase.table("invitations").update({"status": "accepted"}).eq("id", invitation['id']).execute()
+        
+        # Send WhatsApp first message if consent is given and phone number exists
+        if created_patient.get('whatsapp_mensajeria_consentimiento') and registration_data.telefono:
+            try:
+                whatsapp_service.send_first_message_template(registration_data.telefono)
+            except Exception as e:
+                print(f"Warning: Failed to send WhatsApp first message to {registration_data.telefono}: {e}")
+                # Don't fail patient registration if WhatsApp message fails
         
         return PatientCreationResponse(
             patient_id=created_patient['id'],

@@ -43,8 +43,19 @@ class Settings(BaseSettings):
     whatsapp_app_secret: str = os.getenv("WHATSAPP_APP_SECRET", "")
     whatsapp_verify_token: str = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
     whatsapp_template_name: str = os.getenv("WHATSAPP_TEMPLATE_NAME", "recuento_y_valor_sesiones")
+    whatsapp_first_message_template_name: str = os.getenv("WHATSAPP_FIRST_MESSAGE_TEMPLATE_NAME", "")
     whatsapp_language_code: str = os.getenv("WHATSAPP_LANGUAGE_CODE", "es_CO")
     whatsapp_send_hour_utc: int = int(os.getenv("WHATSAPP_SEND_HOUR_UTC", "20"))
+    
+    # WhatsApp first message template components
+    direccion_presencial: str = os.getenv("DIRECCION_PRESENCIAL", "")
+    entidad_bancaria: str = os.getenv("ENTIDAD_BANCARIA", "")
+    numero_de_referencia: str = os.getenv("NUMERO_DE_REFERENCIA", "")
+    documento_de_identidad: str = os.getenv("DOCUMENTO_DE_IDENTIDAD", "")
+    celular_asociado: str = os.getenv("CELULAR_ASOCIADO", "")
+    llave_transaccional: str = os.getenv("LLAVE_TRANSACCIONAL", "")
+    llave_breve: str = os.getenv("LLAVE_BREVE", "")
+    numero_celular: str = os.getenv("NUMERO_CELULAR", "")
     class Config:
         env_file = ".env"
 

@@ -5,6 +5,7 @@ from shared.config.database import get_supabase_client
 from shared.models.base import Paciente, PacienteCreate, UnifiedPatientCreate, PatientCreationResponse, UnifiedPatientDisplay
 from supabase import Client
 from app.api.v1.auth import get_current_user
+from shared.services.whatsapp_service import whatsapp_service
 import secrets
 import string
 import bcrypt
@@ -284,6 +285,14 @@ async def create_paciente(
             supabase.table("paciente").delete().eq("id", created_patient['id']).execute()
             supabase.table("users").delete().eq("id", created_user['id']).execute()
             raise HTTPException(status_code=500, detail="Failed to link patient to therapist.")
+        
+        # Send WhatsApp first message if consent is given and phone number exists
+        if created_patient.get('whatsapp_mensajeria_consentimiento') and patient_data.telefono:
+            try:
+                whatsapp_service.send_first_message_template(patient_data.telefono)
+            except Exception as e:
+                print(f"Warning: Failed to send WhatsApp first message to {patient_data.telefono}: {e}")
+                # Don't fail patient creation if WhatsApp message fails
         
         return PatientCreationResponse(
             patient_id=created_patient['id'],
