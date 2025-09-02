@@ -55,6 +55,24 @@ class WhatsAppService:
             components
         )
 
+    def send_invitation_template(self, to_phone_e164: str, therapist_name: str, invitation_url: str) -> dict:
+        """Send invitation template with therapist name and registration link"""
+        components = [
+            {"type": "body", "parameters": [
+                {"type": "text", "text": therapist_name}
+            ]},
+            {"type": "button", "sub_type": "url", "index": "0", "parameters": [
+                {"type": "text", "text": invitation_url}
+            ]}
+        ]
+        
+        return self.send_template_message(
+            to_phone_e164,
+            self.settings.whatsapp_invitation_template,
+            self.settings.whatsapp_language_code,
+            components
+        )
+
 
 whatsapp_service = WhatsAppService()
 

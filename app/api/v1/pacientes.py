@@ -640,6 +640,27 @@ async def delete_paciente(
             supabase.table("conversacion_ia").delete().eq("paciente_id", paciente_id).execute()
         except Exception:
             pass
+
+        # 4.5. Cancel any pending invitations for this patient's email/phone
+        try:
+            # Get patient email and phone to find related invitations
+            patient_full = supabase.table("paciente").select("telefono").eq("id", paciente_id).execute()
+            user_data = supabase.table("users").select("email").eq("id", patient_user_id).execute()
+            
+            if patient_full.data and user_data.data:
+                patient_phone = patient_full.data[0].get("telefono")
+                patient_email = user_data.data[0].get("email")
+                
+                # Cancel invitations by email
+                if patient_email:
+                    supabase.table("invitations").update({"status": "cancelled"}).eq("email", patient_email).eq("status", "pending").execute()
+                
+                # Cancel invitations by phone
+                if patient_phone:
+                    supabase.table("invitations").update({"status": "cancelled"}).eq("phone_number", patient_phone).eq("status", "pending").execute()
+        except Exception:
+            pass
+
         # 5. Delete the relationship in users_paciente
         users_paciente_response = supabase.table("users_paciente").delete().eq("paciente_id", paciente_id).execute()
         

@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     whatsapp_verify_token: str = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
     whatsapp_template_name: str = os.getenv("WHATSAPP_TEMPLATE_NAME", "recuento_y_valor_sesiones")
     whatsapp_first_message_template_name: str = os.getenv("WHATSAPP_FIRST_MESSAGE_TEMPLATE_NAME", "")
+    whatsapp_invitation_template: str = os.getenv("WHATSAPP_INVITATION_TEMPLATE", "")
     whatsapp_language_code: str = os.getenv("WHATSAPP_LANGUAGE_CODE", "es_CO")
     whatsapp_send_hour_utc: int = int(os.getenv("WHATSAPP_SEND_HOUR_UTC", "20"))
     

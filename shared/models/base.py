@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr, validator
+from pydantic import BaseModel, EmailStr, validator, field_validator
 from typing import Optional, List, Literal
 from datetime import datetime, timedelta
 from enum import Enum
@@ -440,7 +440,13 @@ class ConversacionIAConMensajes(ConversacionIA):
     mensajes: List[MensajeIA] = [] 
 
 class InvitationBase(BaseModel):
-    email: EmailStr
+    email: Optional[EmailStr] = None
+    phone_number: Optional[str] = None
+    
+    def model_post_init(self, __context):
+        # At least one of email or phone_number must be provided
+        if not self.email and not self.phone_number:
+            raise ValueError('Either email or phone_number must be provided')
 
 class InvitationCreate(InvitationBase):
     pass
@@ -470,6 +476,7 @@ class InvitedPatientRegistration(BaseModel):
     nombre: str
     apellido: str
     telefono: str
+    email: Optional[str] = None  # For WhatsApp invitations
     whatsapp_mensajeria_consentimiento: Optional[bool] = False
     edad: Optional[int] = None
     fecha_nacimiento: Optional[str] = None
@@ -487,6 +494,7 @@ class InvitedPatientRegistration(BaseModel):
 class ValidateInvitationResponse(BaseModel):
     valid: bool
     email: str
+    phone_number: Optional[str] = ""
     therapist_name: str 
 
 # ======================================

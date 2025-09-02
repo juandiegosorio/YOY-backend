@@ -35,6 +35,21 @@ def hash_password(password: str) -> str:
     """Hash a password using bcrypt"""
     return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
+async def send_invitation_whatsapp(phone_number: str, invitation_token: str, therapist_name: str):
+    """Send invitation via WhatsApp using template"""
+    try:
+        # Create invitation link
+        invitation_link = f"invited?token={invitation_token}"
+        
+        # Send WhatsApp template message
+        whatsapp_service.send_invitation_template(phone_number, therapist_name, invitation_link)
+        
+        print(f"✅ Invitation WhatsApp sent successfully to {phone_number}")
+            
+    except Exception as e:
+        print(f"❌ Error sending WhatsApp invitation to {phone_number}: {e}")
+        # Don't raise exception - invitation was created successfully
+
 async def send_invitation_email(email: str, invitation_token: str, therapist_name: str):
     """Send invitation email to patient"""
     try:
@@ -166,30 +181,47 @@ async def send_invitation(
         )
 
     try:
-        # Check if user already exists
-        existing_user = supabase.table("users").select("id").eq("email", invitation_data.email).execute()
-        if existing_user.data:
+        # Validate that either email or phone_number is provided
+        if not invitation_data.email and not invitation_data.phone_number:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"A user with email {invitation_data.email} already exists."
+                detail="Either email or phone_number must be provided."
             )
 
-        # Check if there's already a pending invitation for this email from this therapist
-        existing_invitation = supabase.table("invitations").select("*").eq("email", invitation_data.email).eq("therapist_id", therapist_id).eq("status", "pending").execute()
+        # Check if user already exists (by email if provided)
+        if invitation_data.email:
+            existing_user = supabase.table("users").select("id").eq("email", invitation_data.email).execute()
+            if existing_user.data:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"A user with email {invitation_data.email} already exists."
+                )
+
+        # Check if there's already a pending invitation from this therapist
+        query = supabase.table("invitations").select("*").eq("therapist_id", therapist_id).eq("status", "pending")
+        
+        if invitation_data.email:
+            query = query.eq("email", invitation_data.email)
+        elif invitation_data.phone_number:
+            query = query.eq("phone_number", invitation_data.phone_number)
+            
+        existing_invitation = query.execute()
         if existing_invitation.data:
+            contact_info = invitation_data.email or invitation_data.phone_number
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"There is already a pending invitation for {invitation_data.email}."
+                detail=f"There is already a pending invitation for {contact_info}."
             )
 
         # Generate invitation token and expiration date
         invitation_token = generate_invitation_token()
-        expires_at = datetime.now() + timedelta(days=7)
+        expires_at = datetime.utcnow() + timedelta(days=7)
         
         # Create invitation record
         invitation_record = {
             "therapist_id": therapist_id,
             "email": invitation_data.email,
+            "phone_number": invitation_data.phone_number,
             "invitation_token": invitation_token,
             "status": "pending",
             "expires_at": expires_at.isoformat()
@@ -201,17 +233,22 @@ async def send_invitation(
         
         created_invitation = invitation_response.data[0]
         
-        # Send email in background
+        # Send invitation in background (email or WhatsApp)
         therapist_name = current_user.get('name', 'tu terapeuta')
-        background_tasks.add_task(send_invitation_email, invitation_data.email, invitation_token, therapist_name)
         
+        if invitation_data.email:
+            background_tasks.add_task(send_invitation_email, invitation_data.email, invitation_token, therapist_name)
+        elif invitation_data.phone_number:
+            background_tasks.add_task(send_invitation_whatsapp, invitation_data.phone_number, invitation_token, therapist_name)
+        
+        contact_info = invitation_data.email or invitation_data.phone_number
         return InvitationResponse(
             id=created_invitation['id'],
-            email=invitation_data.email,
+            email=invitation_data.email or "",
             status=created_invitation['status'],
             created_at=created_invitation['created_at'],
             expires_at=created_invitation['expires_at'],
-            message="Invitation sent successfully!"
+            message=f"Invitation sent successfully to {contact_info}!"
         )
         
     except HTTPException:
@@ -236,6 +273,7 @@ async def validate_invitation_token(
             return ValidateInvitationResponse(
                 valid=False,
                 email="",
+                phone_number="",
                 therapist_name="",
                 message="Invalid or expired invitation token."
             )
@@ -243,22 +281,40 @@ async def validate_invitation_token(
         invitation = invitation_response.data[0]
         
         # Check if invitation has expired
-        expires_at = datetime.fromisoformat(invitation['expires_at'].replace('Z', '+00:00'))
-        if datetime.now() > expires_at.replace(tzinfo=None):
-            # Mark as expired
-            supabase.table("invitations").update({"status": "expired"}).eq("id", invitation['id']).execute()
-            return ValidateInvitationResponse(
-                valid=False,
-                email="",
-                therapist_name="",
-                message="This invitation has expired."
-            )
+        try:
+            expires_at_str = invitation['expires_at']
+            # Handle different datetime formats from Supabase
+            if expires_at_str.endswith('Z'):
+                expires_at_str = expires_at_str.replace('Z', '+00:00')
+            elif not expires_at_str.endswith('+00:00') and 'T' in expires_at_str:
+                expires_at_str = expires_at_str + '+00:00'
+            
+            expires_at = datetime.fromisoformat(expires_at_str)
+            current_time = datetime.utcnow()
+            
+            print(f"Comparing: current={current_time} vs expires={expires_at.replace(tzinfo=None)}")
+            
+            if current_time > expires_at.replace(tzinfo=None):
+                # Mark as expired
+                supabase.table("invitations").update({"status": "expired"}).eq("id", invitation['id']).execute()
+                return ValidateInvitationResponse(
+                    valid=False,
+                    email="",
+                    phone_number="",
+                    therapist_name="",
+                    message="This invitation has expired."
+                )
+        except Exception as dt_error:
+            print(f"Error parsing datetime '{invitation['expires_at']}': {dt_error}")
+            # Don't fail validation due to datetime parsing issues
+            pass
         
         therapist_name = invitation['users']['name'] if invitation['users'] else 'tu terapeuta'
         
         return ValidateInvitationResponse(
             valid=True,
-            email=invitation['email'],
+            email=invitation['email'] or "",
+            phone_number=invitation['phone_number'] or "",
             therapist_name=therapist_name,
             message="Valid invitation."
         )
@@ -268,6 +324,7 @@ async def validate_invitation_token(
         return ValidateInvitationResponse(
             valid=False,
             email="",
+            phone_number="",
             therapist_name="",
             message="Error validating invitation token."
         )
@@ -293,15 +350,27 @@ async def register_invited_patient(
         invitation = invitation_response.data[0]
         
         # Check if invitation has expired
-        expires_at = datetime.fromisoformat(invitation['expires_at'].replace('Z', '+00:00'))
-        if datetime.now() > expires_at.replace(tzinfo=None):
+        expires_at_str = invitation['expires_at']
+        if expires_at_str.endswith('Z'):
+            expires_at_str = expires_at_str.replace('Z', '+00:00')
+        expires_at = datetime.fromisoformat(expires_at_str)
+        if datetime.utcnow() > expires_at.replace(tzinfo=None):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="This invitation has expired."
             )
         
+        # Determine email based on invitation type
+        user_email = invitation['email'] if invitation['email'] else registration_data.email if hasattr(registration_data, 'email') else None
+        
+        if not user_email:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email is required for registration."
+            )
+        
         # Check if user already exists
-        existing_user = supabase.table("users").select("id").eq("email", invitation['email']).execute()
+        existing_user = supabase.table("users").select("id").eq("email", user_email).execute()
         if existing_user.data:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -313,7 +382,7 @@ async def register_invited_patient(
         
         # Create user account (only authentication fields)
         user_data = {
-            "email": invitation['email'],
+            "email": user_email,
             "name": f"{registration_data.nombre} {registration_data.apellido}",
             "role": "paciente",
             "contrasenia": hashed_password,
@@ -382,7 +451,7 @@ async def register_invited_patient(
         return PatientCreationResponse(
             patient_id=created_patient['id'],
             user_id=created_user['id'],
-            email=invitation['email'],
+            email=user_email,  # Use the determined email instead of invitation['email']
             temporary_password="",  # User set their own password
             message="Patient registered successfully through invitation!"
         )
