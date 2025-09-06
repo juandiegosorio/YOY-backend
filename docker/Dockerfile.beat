@@ -1,0 +1,15 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# Copia los requirements y los instala
+COPY requirements/worker.txt requirements.txt
+COPY requirements/base.txt base.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY celery_worker/ ./celery_worker/
+COPY shared/ ./shared/
+
+ENV PYTHONPATH=/app
+
+CMD ["python", "celery_worker/beat.py"]

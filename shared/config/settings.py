@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     whatsapp_invitation_template: str = os.getenv("WHATSAPP_INVITATION_TEMPLATE", "")
     whatsapp_language_code: str = os.getenv("WHATSAPP_LANGUAGE_CODE", "es_CO")
     whatsapp_send_hour_utc: int = int(os.getenv("WHATSAPP_SEND_HOUR_UTC", "20"))
-    
+    whatsapp_send_minute_utc: int = int(os.getenv("WHATSAPP_SEND_MINUTE_UTC", "0"))
     # WhatsApp first message template components
     direccion_presencial: str = os.getenv("DIRECCION_PRESENCIAL", "")
     entidad_bancaria: str = os.getenv("ENTIDAD_BANCARIA", "")
